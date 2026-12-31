@@ -15,7 +15,7 @@ sealed class Headset : IDisposable
     byte _iBattery, _iSidetone, _iEq, _iLed, _iGkey;
     int _lastKeys;
 
-    public event Action<int> GKeyPressed; // 0 = G1
+    public event Action<int, bool> GKey; // 0 = G1, gedrückt oder losgelassen
     public bool IsOpen => _fs != null;
     public string LastError { get; private set; } = "";
 
@@ -63,7 +63,7 @@ sealed class Headset : IDisposable
                 {
                     int keys = buf[4];
                     for (int i = 0; i < 3; i++)
-                        if ((keys & (1 << i)) != 0 && (_lastKeys & (1 << i)) == 0) GKeyPressed?.Invoke(i);
+                        if (((keys ^ _lastKeys) & (1 << i)) != 0) GKey?.Invoke(i, (keys & (1 << i)) != 0);
                     _lastKeys = keys;
                 }
             }

@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 
 namespace GHubLogicals;
 
@@ -8,6 +8,9 @@ static class Pictures
 {
     static readonly string[] Names = { "g29", "headset", "mouse", "mouse_top" };
     public static string Folder => Path.Combine(Settings.Folder, "bilder");
+
+    /// <summary>Gibt es ein eingebettetes oder selbst abgelegtes Foto?</summary>
+    public static bool Has(string name) => File.Exists(Path.Combine(Folder, name + ".png")) || typeof(Pictures).Assembly.GetManifestResourceInfo(name + ".png") != null;
 
     public static Image Load(string name)
     {

@@ -12,7 +12,7 @@ sealed partial class MainForm
 
     void BuildTitleBar()
     {
-        var bar = new Surface { Bounds = new Rectangle(0, 0, 880, 40), Shade = Color.FromArgb(190, 3, 4, 6) };
+        var bar = new Surface { Bounds = new Rectangle(0, 0, 1080, 40), Shade = Color.FromArgb(190, 3, 4, 6) };
         bar.Paint += (_, e) =>
         {
             var g = e.Graphics;
@@ -36,8 +36,8 @@ sealed partial class MainForm
             bar.Controls.Add(b);
             return b;
         }
-        Button("\uE921", 790, "Minimieren").Click += (_, _) => WindowState = FormWindowState.Minimized;
-        var close = Button("\uE8BB", 834, "Schließen");
+        Button("\uE921", 990, "Minimieren").Click += (_, _) => WindowState = FormWindowState.Minimized;
+        var close = Button("\uE8BB", 1034, "Schließen");
         close.Danger = true;
         close.Click += (_, _) => Close();
         Controls.Add(bar);

@@ -4,7 +4,7 @@
 sealed class Mouse : IDisposable
 {
     public const int ButtonCount = 16; // Höchstzahl (G1 … G16)
-    const byte SwId = 0x7;
+    public static byte SwId = 0x7;
     public string Name { get; private set; } = "Maus";
     public int Count { get; private set; }           // Tasten dieser Maus, 0 = nicht umbelegbar
     public bool HasDpi => _iDpi != 0;
@@ -162,6 +162,9 @@ sealed class Mouse : IDisposable
         dpi = Math.Clamp(dpi / 50 * 50, 100, 25600);
         return Call(_iDpi, 3, 0, (byte)(dpi >> 8), (byte)dpi) != null;
     }
+    public int Dpi() { var r = Call(_iDpi, 2, 0); return r == null ? -1 : (r[1] << 8) | r[2]; }
+    public int[] Mapping() => _iSpy == 0 ? null : Call(_iSpy, 3)?.Take(Count).Select(x => (int)x).ToArray();
+    public int Mode() => Call(_iBoard, 2)?[0] ?? -1;
     public bool SetRate(int ms) => Call(_iRate, 2, (byte)ms) != null;
 
     public (int Percent, bool Charging)? Battery()

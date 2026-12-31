@@ -56,6 +56,31 @@ static class G29
     [DllImport("winmm.dll")] static extern int joyGetPosEx(int id, ref JOYINFOEX info);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int joyGetDevCapsW(IntPtr id, byte[] caps, int size);
 
+    static int _joy = -1;
+    static DateTime _scan;
+
+    /// <summary>Gedrückte Tasten: Bit 0–31 Tasten, 32–35 Steuerkreuz hoch/rechts/runter/links. 0, wenn kein Lenkrad da ist.</summary>
+    public static long Buttons()
+    {
+        var i = new JOYINFOEX { Size = Marshal.SizeOf<JOYINFOEX>(), Flags = 0xFF };
+        if (_joy < 0 || joyGetPosEx(_joy, ref i) != 0)
+        {
+            _joy = -1;
+            // Die Suche ist teuer, deshalb nur alle zwei Sekunden
+            if (DateTime.UtcNow < _scan) return 0;
+            _scan = DateTime.UtcNow.AddSeconds(2);
+            var caps = new byte[728];
+            for (int id = 0; id < 16 && _joy < 0; id++)
+                if (joyGetDevCapsW(id, caps, caps.Length) == 0 && BitConverter.ToUInt16(caps, 0) == 0x046D && joyGetPosEx(id, ref i) == 0) _joy = id;
+            if (_joy < 0) return 0;
+        }
+        long mask = (uint)i.Buttons;
+        if (i.Pov != 0xFFFF && i.Pov >= 0)
+            for (int d = 0; d < 4; d++)
+                if (Math.Abs((i.Pov - d * 9000 + 54000) % 36000 - 18000) < 6000) mask |= 1L << (32 + d);
+        return mask;
+    }
+
     /// <summary>Live-Werte über Windows.</summary>
     public static string Read()
     {

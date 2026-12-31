@@ -237,7 +237,7 @@ sealed partial class MainForm
                 if (Map(back) != back) c.BackColor = Map(back);
                 if (Map(fore) != fore) c.ForeColor = Map(fore);
             }
-            if (c is DeviceView view) view.Redraw();
+            if (c is DeviceView view) view.Recolor();
             foreach (Control child in c.Controls) Walk(child);
         }
         SuspendLayout();
@@ -281,7 +281,7 @@ sealed partial class MainForm
         };
         var tray = Check("Beim Schließen im Infobereich weiterlaufen", 30, 256, _s.CloseToTray);
         tray.CheckedChanged += (_, _) => { _s.CloseToTray = tray.Checked; _s.Save(); };
-        var rain = Check("Matrix-Regen im Hintergrund", 30, 286, _s.Rain);
+        var rain = Check("Bewegter Hintergrund", 30, 286, _s.Rain);
         rain.CheckedChanged += (_, _) => { _s.Rain = rain.Checked; _s.Save(); ShowRain(); };
         p.Controls.AddRange(new Control[] { _autostart, tray, rain });
         p.Controls.Add(new Txt { Text = "Akku-Warnung ab", ForeColor = Dim, Bounds = new Rectangle(30, 326, 130, 24) });
@@ -320,11 +320,21 @@ sealed partial class MainForm
         };
         reset.Click += (_, _) =>
         {
-            if (Msg.Show(this, "Alle Einstellungen auf den Anfangszustand setzen? Die alten werden als einstellungen.alt.json aufgehoben.", Program.Name, MessageBoxButtons.YesNo) == DialogResult.Yes) Replace(new Settings());
+            if (Msg.Show(this, "Alle Einstellungen auf den Anfangszustand setzen? Die alten werden als einstellungen.alt.json aufgehoben.", Program.Name, MessageBoxButtons.YesNo) == DialogResult.Yes) Replace(new Settings().Complete());
         };
         var folder = Flat("Ordner öffnen", new Rectangle(30, 516, 200, 32));
         folder.Click += (_, _) => { Directory.CreateDirectory(Settings.Folder); Process.Start("explorer.exe", "\"" + Settings.Folder + "\""); };
         p.Controls.AddRange(new Control[] { export, import, reset, folder });
+        p.Controls.Add(Caption("Design", 358, 368));
+        for (int i = 0; i < Backdrop.Designs.Length; i++)
+        {
+            var (id, title) = Backdrop.Designs[i];
+            var pick = Flat(title, new Rectangle(360 + i * 73, 398, 70, 30));
+            pick.Primary = id == _s.Design;
+            pick.Click += (_, _) => { if (id == _s.Design) return; SetDesign(id); _s.Save(); };
+            _designs.Add((id, pick));
+            p.Controls.Add(pick);
+        }
         if (!string.Equals(Environment.ProcessPath, Program.Target, StringComparison.OrdinalIgnoreCase))
         {
             var install = Flat("Auf diesem PC installieren", new Rectangle(238, 516, 408, 32));
@@ -348,8 +358,19 @@ sealed partial class MainForm
         Exit();
     }
 
+    /// <summary>Anderes Design sofort anzeigen; die Akzentfarbe gilt für jedes.</summary>
+    public void SetDesign(string id)
+    {
+        _s.Design = id;
+        foreach (var (design, button) in _designs) { button.Primary = design == id; button.Invalidate(); }
+        ShowRain();
+    }
+
+    readonly List<(string Id, NeonButton Button)> _designs = new();
+
     void ShowRain()
     {
+        Backdrop.Design = Backdrop.Designs.Any(d => d.Id == _s.Design) ? _s.Design : "matrix";
         Matrix.Init(ClientSize, DeviceDpi / 96f, _s.Rain);
         if (_s.Rain) _rain.Start(); else _rain.Stop();
         Invalidate(true);

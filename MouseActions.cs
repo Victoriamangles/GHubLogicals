@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace GHubLogicals;
 
-/// <summary>Belegung einer Maustaste.</summary>
+/// <summary>Belegung einer Taste (Maus, Headset oder Lenkrad).</summary>
 sealed class Binding
 {
     public string Type { get; set; } = BindTypes.None;
@@ -26,13 +26,15 @@ sealed class Binding
 static class BindTypes
 {
     public const string None = "Keine", Default = "Standard", Mouse = "Maus", Key = "Tastenkombination", Macro = "Makro", Text = "Text tippen",
-        Media = "Medien", Dpi = "DPI", Program = "Programm/Webseite", GShift = "G-Shift";
+        Media = "Medien", Dpi = "DPI", Program = "Programm/Webseite", GShift = "G-Shift",
+        Function = "Funktion";
     public static readonly string[] All = { None, Default, Mouse, Key, Macro, Text, Media, Dpi, Program, GShift };
     public const string Once = "einmal", Hold = "wiederholen solange gehalten", Toggle = "an/aus umschalten";
     public static readonly string[] Modes = { Once, Hold, Toggle };
     public static readonly string[] MouseValues = { "Linksklick", "Rechtsklick", "Mittelklick", "Zurück", "Vor", "Doppelklick", "Scrollen hoch", "Scrollen runter", "Scrollen links", "Scrollen rechts" };
     public static readonly string[] MediaValues = { "Wiedergabe/Pause", "Nächster Titel", "Vorheriger Titel", "Stopp", "Lauter", "Leiser", "Ton stumm", "Mikrofon stumm" };
     public static readonly string[] DpiValues = { "DPI hoch", "DPI runter", "DPI durchschalten", "DPI-Shift (solange gehalten)" };
+    public static readonly string[] FunctionValues = { GKeyActions.MicMute, GKeyActions.SoundMute, GKeyActions.EqNext, GKeyActions.Light };
 }
 
 /// <summary>Tastatur- und Mauseingaben an Windows senden (Scancodes, damit auch Spiele sie annehmen).</summary>
@@ -113,12 +115,14 @@ sealed class MouseEngine
     readonly Settings _s;
     readonly Mouse _m;
     readonly BlockingCollection<(int, bool)> _queue = new();
-    readonly Binding[] _active = new Binding[Mouse.ButtonCount + 5]; // hinten: universelle Maustasten
+    // Nummern: 0–15 Logitech-Maus, danach jede Maus, Headset (G1–G3) und Lenkrad
+    const int HeadsetBase = Mouse.ButtonCount + 5, WheelBase = HeadsetBase + 3;
+    readonly Binding[] _active = new Binding[WheelBase + Settings.WheelInputs];
     readonly Dictionary<int, CancellationTokenSource> _running = new();
     bool _shift;
     public event Action<int, bool> Pressed;
     public event Action<string> Info;
-    public Action MicMute;
+    public Action<string> Function;
 
     public MouseEngine(Settings s, Mouse m)
     {
@@ -147,14 +151,14 @@ sealed class MouseEngine
 
     void Handle(int i, bool down)
     {
-        bool universal = i >= Mouse.ButtonCount;
-        if (!universal) Pressed?.Invoke(i, down);
+        bool mouse = i < Mouse.ButtonCount;
+        if (mouse) Pressed?.Invoke(i, down);
         if (i == 0) return;
         if (down)
         {
-            var b = universal ? _s.UniversalButtons[i - Mouse.ButtonCount]
+            var b = !mouse ? Other(i)
                 : _shift && _s.ShiftButtons[i].Type != BindTypes.None ? _s.ShiftButtons[i] : _s.Buttons[i];
-            if (!universal && Map()[i] != 0 && b == _s.Buttons[i]) return;
+            if (mouse && Map()[i] != 0 && b == _s.Buttons[i]) return;
             _active[i] = b;
             Down(i, b);
         }
@@ -167,12 +171,18 @@ sealed class MouseEngine
 
     /// <summary>Taste von irgendeiner Maus (über den Windows-Haken).</summary>
     public void Universal(int slot, bool down) => _queue.Add((Mouse.ButtonCount + slot, down));
+    public void HeadsetKey(int key, bool down) => _queue.Add((HeadsetBase + key, down));
+    public void WheelInput(int input, bool down) => _queue.Add((WheelBase + input, down));
 
-    public void StopAll()
+    Binding Other(int i) => i < HeadsetBase ? _s.UniversalButtons[i - Mouse.ButtonCount]
+        : i < WheelBase ? _s.GKeyBindings[i - HeadsetBase] : _s.WheelButtons[i - WheelBase];
+
+    /// <summary>Gehaltene Tasten und laufende Makros beenden: nur die der Maus oder wirklich alle.</summary>
+    public void StopAll(bool everything = false)
     {
-        for (int i = 0; i < _active.Length; i++) if (_active[i] is { } b) { _active[i] = null; Up(i, b); }
-        foreach (var c in _running.Values) c.Cancel();
-        _running.Clear();
+        int end = everything ? _active.Length : HeadsetBase;
+        for (int i = 0; i < end; i++) if (_active[i] is { } b) { _active[i] = null; Up(i, b); }
+        foreach (var id in _running.Keys.Where(id => id < end).ToArray()) { _running[id].Cancel(); _running.Remove(id); }
         _shift = false;
     }
 
@@ -189,6 +199,7 @@ sealed class MouseEngine
             case BindTypes.Text: Input.Text(b.Value); break;
             case BindTypes.Media: Media(b.Value); break;
             case BindTypes.Dpi: Dpi(b.Value); break;
+            case BindTypes.Function: Function?.Invoke(b.Value); break;
             case BindTypes.Program:
                 // Über den Explorer, damit nichts mit Administratorrechten startet
                 if (b.Value.Length > 0) Process.Start("explorer.exe", "\"" + b.Value + "\"");
@@ -237,7 +248,7 @@ sealed class MouseEngine
             0 => Keys.MediaPlayPause, 1 => Keys.MediaNextTrack, 2 => Keys.MediaPreviousTrack, 3 => Keys.MediaStop,
             4 => Keys.VolumeUp, 5 => Keys.VolumeDown, 6 => Keys.VolumeMute, _ => null
         };
-        if (k == null) { MicMute?.Invoke(); return; }
+        if (k == null) { Function?.Invoke(GKeyActions.MicMute); return; }
         Input.Key(k.Value, true); Input.Key(k.Value, false);
     }
 

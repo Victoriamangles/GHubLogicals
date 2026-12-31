@@ -8,16 +8,12 @@ sealed partial class MainForm
     readonly Mouse _m = new();
     MouseEngine _engine;
     int _mousePct = -1;
-    Txt _mouseStatus, _mouseInfo, _dpiActive;
+    Txt _mouseStatus, _mouseInfo, _dpiActive, _shiftWhere;
     DeviceView _mouseView;
+    AssignPanel _mousePanel;
     readonly bool[] _buttonDown = new bool[Mouse.ButtonCount];
     int _selected = 4;
     bool _layer;
-    Drop _type, _value, _mode;
-    Field _text;
-    Slide _gap;
-    Txt _gapText, _hint;
-    NeonButton _record, _browse;
     Toggle _mouseControl, _anyMouse, _shiftLayer;
     UniversalMouse _universal;
     string _spotKey;
@@ -29,7 +25,7 @@ sealed partial class MainForm
         _engine.Info += text => Post(() => { _tray.ShowBalloonTip(1000, Program.Name, text, ToolTipIcon.None); ShowDpi(); });
         _universal = new UniversalMouse(i => _s.UniversalButtons[i].Type is not (BindTypes.None or BindTypes.Default), (i, down) => _engine.Universal(i, down));
         if (!Offscreen) _universal.Active = _s.UniversalMouse;
-        _engine.MicMute = () => Post(() => Run(GKeyActions.MicMute, 0));
+        _engine.Function = action => Post(() => Run(action));
         _m.Woke += () => Post(() => { if (_s.MouseControl) ApplyMouse(); });
     }
 
@@ -82,59 +78,53 @@ sealed partial class MainForm
     bool Any => _s.UniversalMouse;
     Binding[] Layer => Any ? _s.UniversalButtons : _layer ? _s.ShiftButtons : _s.Buttons;
 
-    static readonly (string Name, float X, float Y, bool Left, int Row)[] G502Spots =
+    // Reihenfolge wie die Maus ihre Tasten meldet; die Nummer ist zugleich die Taste im 3D-Modell.
+    // Gemessen am Gerät: die Fadenkreuz-Taste am Daumen meldet sich als Nummer 8, die Taste hinter dem Rad als 4.
+    static readonly string[] G502Names =
     {
-        // Reihenfolge G1 bis G11: Name, Lage im Bild, Seite und Zeile des Fähnchens
-        ("Links", .628f, .175f, true, 2), ("Rechts", .873f, .175f, false, 0), ("Radklick", .757f, .249f, false, 1),
-        ("Daumen hinten", .189f, .744f, true, 5), ("Daumen Paddle", .283f, .331f, true, 0), ("Daumen Mitte", .363f, .212f, true, 1),
-        ("Rad links", .686f, .285f, false, 3), ("Rad rechts", .826f, .285f, false, 2), ("hinterm Rad", .761f, .540f, false, 4),
-        ("vorn links", .554f, .243f, true, 3), ("links hinten", .543f, .322f, true, 4)
+        "G1 · Linksklick", "G2 · Rechtsklick", "G3 · Radklick", "G4 · Daumen hinten", "G9 · hinterm Rad", "G5 · Daumen vorn",
+        "Rad nach links", "Rad nach rechts", "G6 · DPI-Shift-Taste (Fadenkreuz)", "G8 · vorn links", "G7 · links hinten",
     };
-    static readonly (string Name, float X, float Y, bool Left, int Row)[] AnySpots =
-    {
-        ("Mittlere Taste", .755f, .25f, false, 2), ("Daumen hinten", .24f, .66f, true, 4), ("Daumen vorn", .30f, .44f, true, 2),
-        ("Rad nach links", .71f, .21f, true, 0), ("Rad nach rechts", .80f, .21f, false, 0)
-    };
+    // „Jede Maus“: Mitte, Daumen hinten, Daumen vorn, Rad links, Rad rechts
+    static readonly (string Name, int Part)[] AnySpots =
+        { ("Mittlere Taste", 2), ("Daumen hinten", 3), ("Daumen vorn", 5), ("Rad nach links", 6), ("Rad nach rechts", 7) };
 
-    /// <summary>Punkte passend zur angeschlossenen Maus aufbauen.</summary>
+    static readonly string[] MouseCats = { BindTypes.None, BindTypes.Default, BindTypes.Mouse, BindTypes.Key, BindTypes.Macro, BindTypes.Text,
+        BindTypes.Media, BindTypes.Dpi, BindTypes.Function, BindTypes.Program, BindTypes.GShift };
+
+    /// <summary>Umrisse passend zur angeschlossenen Maus aufbauen.</summary>
     void SetSpots()
     {
         if (_mouseView == null) return;
         bool g502 = !Any && (!_m.IsOpen || _m.IsG502X);
-        int count = Any ? 5 : g502 ? G502Spots.Length : _m.Count;
+        int count = Any ? AnySpots.Length : g502 ? G502Names.Length : _m.Count;
         var key = $"{Any}|{g502}|{count}";
         if (key == _spotKey) return;
         _spotKey = key;
         _mouseView.Spots.Clear();
-        _mouseView.SetPhoto(Pictures.Load(g502 || Any ? "mouse" : "mouse_top"));
+        _mouseView.SetModel(g502 || Any ? Model3D.Mouse() : Model3D.OtherMouse(count));
         for (int i = 0; i < count; i++)
         {
-            if (Any || g502)
-            {
-                var x = (Any ? AnySpots : G502Spots)[i];
-                _mouseView.Spots.Add(new Spot { Key = Any ? x.Name : $"G{i + 1} · {x.Name}", OnPhoto = new PointF(x.X, x.Y), Left = x.Left, Row = x.Row });
-            }
-            else
-            {
-                // Unbekanntes Modell: Tasten der Reihe nach links und rechts
-                bool left = i % 2 == 0;
-                _mouseView.Spots.Add(new Spot { Key = $"Taste G{i + 1}", OnPhoto = new PointF(left ? .36f : .64f, .12f + i / 2 * .1f), Left = left, Row = i / 2 });
-            }
+            if (Any) _mouseView.Spots.Add(new Spot { Key = AnySpots[i].Name, Part = AnySpots[i].Part });
+            else if (g502) _mouseView.Spots.Add(new Spot { Key = G502Names[i], Part = i });
+            // Unbekanntes Modell: die Lage der Tasten ist nicht bekannt, deshalb beschriftete Felder neben der Maus
+            else _mouseView.Spots.Add(new Spot { Key = $"Taste G{i + 1}", Part = i, Label = i is 0 or 1 or 2 or 3 or 5 or 6 or 7 ? null : $"G{i + 1}" });
         }
         if (_selected >= count) _selected = count > 1 ? 1 : 0;
-        if (_type != null) ShowBinding();
+        ShowBinding();
     }
 
     void BuildMouseKeys(Surface p)
     {
-        _mouseView = new DeviceView(Pictures.Load("mouse")) { Bounds = new Rectangle(0, 68, 690, 334) };
+        _mouseView = new DeviceView(Model3D.Mouse()) { Bounds = new Rectangle(14, 62, 862, 378) };
         _mouseView.SpotClicked += i => { _selected = i; ShowBinding(); };
-        p.Controls.Add(_mouseView);
-        var shift = _shiftLayer = Check("G-Shift-Ebene", 300, 27, false);
-        shift.Width = 160;
+        _mousePanel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
+        _mousePanel.Changed += SaveBindings;
+        var shift = _shiftLayer = Check("G-Shift-Ebene", 480, 27, false);
+        shift.Width = 165;
         shift.CheckedChanged += (_, _) => { _layer = shift.Checked; ShowBinding(); };
-        _anyMouse = Check("Jede Maus (alle Marken)", 470, 27, _s.UniversalMouse);
-        _anyMouse.Width = 215;
+        _anyMouse = Check("Jede Maus (alle Marken)", 660, 27, _s.UniversalMouse);
+        _anyMouse.Width = 220;
         _anyMouse.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
@@ -145,97 +135,32 @@ sealed partial class MainForm
             SetSpots();
         };
         shift.Visible = !Any;
-
-        _type = Combo(new Rectangle(30, 412, 200, 28), BindTypes.All, null);
-        _value = Combo(new Rectangle(240, 412, 260, 28), new[] { "" }, null);
-        _text = new Field { Bounds = new Rectangle(240, 411, 420, 30), BackColor = Card, ForeColor = Fg };
-        _record = Flat("Aufnehmen …", new Rectangle(30, 452, 150, 30));
-        _browse = Flat("Programm wählen …", new Rectangle(30, 452, 190, 30));
-        _mode = Combo(new Rectangle(190, 453, 250, 28), BindTypes.Modes, null);
-        _gapText = new Txt { ForeColor = Dim, Bounds = new Rectangle(448, 456, 238, 24) };
-        _gap = new Slide { Minimum = 5, Maximum = 1000, AutoSize = false, Bounds = new Rectangle(30, 488, 420, 32) };
-        _hint = Note("", 30, 526, 630, 66);
-        p.Controls.AddRange(new Control[] { shift, _anyMouse, _type, _value, _text, _record, _browse, _mode, _gapText, _gap, _hint });
-
-        _type.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading) return;
-            var b = Layer[_selected];
-            b.Type = _type.Text; b.Steps = new(); b.Mode = BindTypes.Hold;
-            b.Value = b.Type switch { BindTypes.Mouse => BindTypes.MouseValues[0], BindTypes.Media => BindTypes.MediaValues[0], BindTypes.Dpi => BindTypes.DpiValues[0], _ => "" };
-            ShowBinding(); SaveBindings();
-        };
-        _value.SelectedIndexChanged += (_, _) => { if (!_loading) { Layer[_selected].Value = _value.Text; SaveBindings(); } };
-        _text.Leave += (_, _) => CommitText();
-        _text.KeyDown += (_, e) => { if (e.KeyCode == Keys.Return) { e.SuppressKeyPress = true; CommitText(); } };
-        _mode.SelectedIndexChanged += (_, _) => { if (!_loading) { Layer[_selected].Mode = _mode.Text; SaveBindings(); } };
-        _gap.ValueChanged += (_, _) => { _gapText.Text = $"Wiederholpause: {_gap.Value} ms"; if (!_loading) { Layer[_selected].Gap = _gap.Value; SaveBindings(); } };
-        _record.Click += (_, _) =>
-        {
-            bool combo = Layer[_selected].Type == BindTypes.Key;
-            using var d = new Recorder(combo);
-            if (d.ShowDialog(this) != DialogResult.OK || d.Result.Length == 0) return;
-            _text.Text = d.Result; CommitText();
-        };
-        _browse.Click += (_, _) =>
-        {
-            using var d = new OpenFileDialog { Filter = "Programme und Verknüpfungen|*.exe;*.lnk;*.bat|Alle Dateien|*.*", DereferenceLinks = false };
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            _text.Text = d.FileName; CommitText();
-        };
+        p.Controls.AddRange(new Control[] { shift, _anyMouse, _mouseView, _mousePanel });
         SetSpots();
         ShowBinding();
         _refresh.Add(ShowBinding);
     }
 
-    void CommitText()
-    {
-        var b = Layer[_selected];
-        if (b.Type == BindTypes.Macro) b.Steps = _text.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
-        else if (b.Type is BindTypes.Key or BindTypes.Program) b.Value = _text.Text.Trim();
-        else if (b.Type == BindTypes.Text) b.Value = _text.Text.Replace("\\n", "\n");
-        else return;
-        SaveBindings();
-    }
-
     void SaveBindings()
     {
         _s.Save();
-        for (int i = 0; i < Mouse.ButtonCount; i++) PaintRow(i);
+        ShowBinding();
         if (!Any && _s.MouseControl && !Offscreen) ApplyMouse();
     }
 
     void ShowBinding()
     {
-        bool was = _loading; _loading = true;
-        var b = Layer[_selected];
+        if (_mousePanel == null || _selected >= _mouseView.Spots.Count) return;
         bool locked = !Any && _selected == 0;
-        _type.SelectedItem = b.Type;
-        _type.Enabled = !locked;
-        var values = b.Type switch { BindTypes.Mouse => BindTypes.MouseValues, BindTypes.Media => BindTypes.MediaValues, BindTypes.Dpi => BindTypes.DpiValues, _ => null };
-        _value.Visible = values != null && !locked;
-        if (values != null) { _value.Items.Clear(); _value.Items.AddRange(values); _value.SelectedItem = b.Value; }
-        bool text = b.Type is BindTypes.Key or BindTypes.Macro or BindTypes.Text or BindTypes.Program;
-        _text.Visible = text;
-        _text.Text = b.Type == BindTypes.Macro ? string.Join(" ", b.Steps) : b.Value.Replace("\n", "\\n");
-        _record.Visible = b.Type is BindTypes.Key or BindTypes.Macro;
-        _browse.Visible = b.Type == BindTypes.Program;
-        _mode.Visible = _gap.Visible = _gapText.Visible = b.Type == BindTypes.Macro;
-        _mode.SelectedItem = b.Mode;
-        _gap.Value = Math.Clamp(b.Gap, 5, 1000);
-        _gapText.Text = $"Wiederholpause: {_gap.Value} ms";
-        _hint.Text = locked ? "G1 bleibt immer Linksklick, damit du dich nicht aussperren kannst."
-            : b.Type switch
-            {
-                BindTypes.Macro => "Schritte: +Taste drückt, -Taste lässt los, 50ms wartet. Maustasten: Maus1 (links), Maus2 (rechts), Maus3 (Mitte).",
-                BindTypes.Key => "Zum Beispiel Strg+Umschalt+Esc oder Alt+F4. Enter übernimmt.",
-                BindTypes.Program => "Pfad zu einem Programm oder eine Internetadresse. Enter übernimmt.",
-                BindTypes.Text => "Der Text wird beim Drücken getippt (\\n = Enter).",
-                _ => _layer ? "„Keine“ in der G-Shift-Ebene = Taste behält ihre normale Belegung." : Any ? "Funktioniert mit jeder Maus. „Keine“ oder „Standard“ = Taste bleibt, wie sie ist. DPI-Funktionen brauchen eine Logitech-Maus."
-                    : "Punkt an der Maus anklicken und belegen. „Standard“ = Taste macht, was die Maus selbst vorsieht."
-            };
-        _loading = was;
+        var name = _mouseView.Spots[_selected].Key + (_layer && !Any ? "  (G-Shift)" : "");
+        var cats = Any ? MouseCats.Where(c => c != BindTypes.GShift).ToArray() : MouseCats;
+        var info = locked ? "G1 bleibt immer Linksklick, damit du dich nicht aussperren kannst."
+            : _layer && !Any ? "„Keine“ in der G-Shift-Ebene = Taste behält ihre normale Belegung."
+            : Any ? "Funktioniert mit jeder Maus. „Keine“ oder „Standard“ = Taste bleibt, wie sie ist. DPI braucht eine Logitech-Maus."
+            : "Taste an der Maus anklicken, Art wählen, Aktion anklicken. Gespeichert wird sofort.";
+        _mousePanel.Show(name, Layer[_selected], cats, info, locked);
         for (int i = 0; i < Mouse.ButtonCount; i++) PaintRow(i);
+        ShowShiftWhere();
     }
 
     void PaintRow(int i)
@@ -246,6 +171,16 @@ sealed partial class MainForm
         s.Selected = i == _selected;
         s.Lit = !Any && _buttonDown[i];
         _mouseView.Redraw();
+    }
+
+    /// <summary>Zeigt auf der Setup-Seite, auf welcher Taste DPI-Shift wirklich liegt.</summary>
+    void ShowShiftWhere()
+    {
+        if (_shiftWhere == null) return;
+        var keys = Enumerable.Range(0, G502Names.Length).Where(i => _s.Buttons[i].Type == BindTypes.Dpi && _s.Buttons[i].Value == BindTypes.DpiValues[3])
+            .Select(i => G502Names[i]).ToArray();
+        _shiftWhere.Text = keys.Length > 0 ? "Liegt auf: " + string.Join(", ", keys) : "Liegt noch auf keiner Taste – unter „Maustasten“ → DPI zuweisen.";
+        _shiftWhere.ForeColor = keys.Length > 0 ? Accent : Color.Orange;
     }
 
     // ---------- Seite Maus-Setup ----------
@@ -279,6 +214,9 @@ sealed partial class MainForm
         _refresh.Add(() => { levels.Text = string.Join(", ", _s.DpiLevels); ShowDpi(); });
 
         p.Controls.Add(Caption("DPI-Shift (solange gehalten)", 28, 226));
+        _shiftWhere = new Txt { Bounds = new Rectangle(270, 228, 420, 22) };
+        p.Controls.Add(_shiftWhere);
+        ShowShiftWhere();
         var shift = new Slide { Minimum = 2, Maximum = 512, Value = Math.Clamp(_s.DpiShift / 50, 2, 512), AutoSize = false, Bounds = new Rectangle(30, 252, 530, 32) };
         var shiftText = new Txt { Text = _s.DpiShift + " DPI", Bounds = new Rectangle(572, 256, 100, 24) };
         shift.ValueChanged += (_, _) => { _s.DpiShift = shift.Value * 50; shiftText.Text = _s.DpiShift + " DPI"; _s.Save(); };

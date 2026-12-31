@@ -13,12 +13,14 @@ static class Matrix
     static Bitmap _frame, _glow, _out;
     static float[] _y, _v;
     static int _cell;
+    static float _scale, _time;
     static Font _font;
 
     public static void Init(Size size, float scale, bool rain = true)
     {
         _frame?.Dispose(); _glow?.Dispose(); _out?.Dispose();
         _cell = (int)(14 * scale);
+        _scale = scale;
         _font = new Font("MS Gothic", _cell * 0.8f, GraphicsUnit.Pixel);
         _frame = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(_frame)) g.Clear(Color.FromArgb(6, 7, 9));
@@ -27,7 +29,8 @@ static class Matrix
         for (int i = 0; i < n; i++) { _y[i] = Rnd.Next(-40, size.Height / _cell); _v[i] = 0.35f + (float)Rnd.NextDouble() * 0.65f; }
         _glow = Glow(size);
         _out = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        if (rain) for (int i = 0; i < 90; i++) Step();
+        if (Backdrop.Design != "matrix") { _time = 40; Scene(); }
+        else if (rain) for (int i = 0; i < 90; i++) Step();
         Compose();
     }
 
@@ -53,11 +56,18 @@ static class Matrix
     {
         using var g = Graphics.FromImage(_out);
         g.DrawImageUnscaled(_frame, 0, 0);
-        g.DrawImageUnscaled(_glow, 0, 0);
+        if (Backdrop.Design == "matrix") g.DrawImageUnscaled(_glow, 0, 0);
+    }
+
+    static void Scene()
+    {
+        using var g = Graphics.FromImage(_frame);
+        Backdrop.Draw(g, _frame.Size, _scale, _time);
     }
 
     public static void Step()
     {
+        if (Backdrop.Design != "matrix") { _time += .08f; Scene(); if (_out != null) Compose(); return; }
         using var g = Graphics.FromImage(_frame);
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using (var fade = new SolidBrush(Color.FromArgb(26, 6, 7, 9))) g.FillRectangle(fade, 0, 0, _frame.Width, _frame.Height);
@@ -110,10 +120,10 @@ static class Matrix
         for (int i = 3; i >= 1; i--)
         {
             using var shade = new SolidBrush(Color.FromArgb(26, 0, 0, 0));
-            using var around = Round(new RectangleF(r.X - i * k, r.Y - i * k + 4 * k, r.Width + 2 * i * k, r.Height + 2 * i * k), (16 + i) * k);
+            using var around = Round(new RectangleF(r.X - i * k, r.Y - i * k + 4 * k, r.Width + 2 * i * k, r.Height + 2 * i * k), (16 * Backdrop.Corner + i) * k);
             g.FillPath(shade, around);
         }
-        using var path = Round(r, 16 * k);
+        using var path = Round(r, 16 * k * Backdrop.Corner);
         var area = new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2);
         using (var fill = new LinearGradientBrush(area, Color.FromArgb(226, Mix(MainForm.Card, MainForm.Accent, .07f)), Color.FromArgb(238, 7, 9, 12), 90f))
             g.FillPath(fill, path);
@@ -177,7 +187,7 @@ sealed class NeonButton : Button
         var r = Nav ? new RectangleF(10 * k, 2 * k, Width - 20 * k, Height - 4 * k) : new RectangleF(1, 1, Width - 3, Height - 3);
         var area = new RectangleF(r.X - 1, r.Y - 1, r.Width + 2, r.Height + 2);
         var text = ForeColor;
-        using (var path = Matrix.Round(r, (Ghost ? 8 : 11) * k))
+        using (var path = Matrix.Round(r, (Ghost ? 8 : 11) * k * Backdrop.Corner))
         {
             if (Solid)
             {

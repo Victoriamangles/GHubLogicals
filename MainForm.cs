@@ -61,7 +61,7 @@ sealed partial class MainForm : Form
         _startHidden = hidden;
         Theme(_s.AccentColor);
         Text = Program.Name;
-        ClientSize = new Size(880, 640);
+        ClientSize = new Size(1080, 760);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -71,20 +71,20 @@ sealed partial class MainForm : Form
         Font = new Font("Segoe UI", 10f);
         Icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico"));
 
-        var side = _nbar = new Surface { Bounds = new Rectangle(0, 0, 190, 600) };
+        var side = _nbar = new Surface { Bounds = new Rectangle(0, 0, 190, 720) };
         side.Paint += (_, e) =>
         {
             using var pen = new Pen(Color.FromArgb(110, Line)); e.Graphics.DrawLine(pen, side.Width - 1, 0, side.Width - 1, side.Height);
         };
-        _status = new Txt { Text = "Verbinde …", ForeColor = Dim, Bounds = new Rectangle(16, 520, 160, 70) };
+        _status = new Txt { Text = "Verbinde …", ForeColor = Dim, Bounds = new Rectangle(16, 626, 172, 46) };
         side.Controls.Add(_status);
-        _status.Bounds = new Rectangle(16, 506, 172, 46);
-        _mouseStatus = new Txt { ForeColor = Dim, Bounds = new Rectangle(16, 556, 172, 36) };
+        _status.Bounds = new Rectangle(16, 626, 172, 46);
+        _mouseStatus = new Txt { ForeColor = Dim, Bounds = new Rectangle(16, 676, 172, 36) };
         side.Controls.Add(_mouseStatus);
         InitMouse();
-        _content.Bounds = new Rectangle(190, 0, 690, 600);
+        _content.Bounds = new Rectangle(190, 0, 890, 720);
         side.Shade = Color.FromArgb(150, 4, 5, 7);
-        _body.Bounds = new Rectangle(0, 40, 880, 600);
+        _body.Bounds = new Rectangle(0, 40, 1080, 720);
         _body.Controls.Add(side); _body.Controls.Add(_content);
         Controls.Add(_body);
         BuildTitleBar();
@@ -96,24 +96,30 @@ sealed partial class MainForm : Form
             ("Lenkrad G29", BuildWheel), ("G HUB-Sperre", BuildLock), ("Profile", BuildProfiles), ("Einstellungen", BuildSettings) })
         {
             int i = _pages.Count;
-            var page = new Surface { Bounds = new Rectangle(0, 0, 690, 600), Visible = false };
-            page.Controls.Add(new Txt { Text = title, Font = new Font("Segoe UI Semibold", 21f), ForeColor = Fg, Bounds = new Rectangle(24, 14, 600, 46) });
-            page.Paint += (_, e) =>
+            var page = new Surface { Bounds = new Rectangle(0, 0, 890, 720), Visible = false };
+            // Geräteseiten nutzen die ganze Fläche, die übrigen stehen mittig darin
+            bool wide = title is "G-Tasten" or "Maustasten" or "Lenkrad G29";
+            var body = wide ? page : new Surface { Bounds = new Rectangle(100, 50, 690, 600) };
+            page.Controls.Add(new Txt { Text = title, Font = new Font("Segoe UI Semibold", 21f), ForeColor = Fg, Bounds = new Rectangle(24, 14, 400, 46) });
+            body.Paint += (_, e) =>
             {
-                float k = e.Graphics.DpiX / 96;
-                var r = new RectangleF(30 * k, 62 * k, 120 * k, 3 * k);
-                using var br = new System.Drawing.Drawing2D.LinearGradientBrush(r, Accent, Color.FromArgb(0, Accent), 0f);
-                e.Graphics.FillRectangle(br, r);
+                if (!wide) return;
+                Underline(e.Graphics, 30, 58);
             };
-            build(page);
-            page.Cards.AddRange(title switch
+            if (!wide)
+            {
+                page.Paint += (_, e) => Underline(e.Graphics, 124, 112);
+                page.Controls[0].Location = new Point(118, 64);
+            }
+            build(body);
+            body.Cards.AddRange(title switch
             {
                 "Übersicht" => new[] { new Rectangle(14, 72, 662, 192), new Rectangle(14, 272, 662, 262) },
                 "Beleuchtung" => new[] { new Rectangle(14, 72, 662, 212), new Rectangle(14, 292, 662, 212) },
-                "G-Tasten" => new[] { new Rectangle(14, 418, 662, 108) },
-                "Maustasten" => new[] { new Rectangle(14, 402, 662, 188) },
+                _ when wide => Array.Empty<Rectangle>(),
                 _ => new[] { new Rectangle(14, 72, 662, 512) }
             });
+            if (!wide) page.Controls.Add(body);
             _pages.Add(page); _content.Controls.Add(page);
             var b = Flat(title, new Rectangle(0, 70 + i * 46, 190, 44));
             b.Nav = true;
@@ -128,14 +134,13 @@ sealed partial class MainForm : Form
         _tray.Icon = Icon; _tray.Text = Program.Name; _tray.Visible = true;
         var menu = new ContextMenuStrip { Renderer = new DarkRenderer(), ShowImageMargin = false };
         menu.Items.Add("Öffnen", null, (_, _) => ShowWindow());
-        menu.Items.Add("Mikrofon stumm an/aus", null, (_, _) => Run(GKeyActions.MicMute, 0));
+        menu.Items.Add("Mikrofon stumm an/aus", null, (_, _) => Run(GKeyActions.MicMute));
         menu.Items.Add("Einstellungen", null, (_, _) => { ShowWindow(); SelectPage(10); });
         menu.Items.Add("Nach Updates suchen", null, async (_, _) => { ShowWindow(); SelectPage(10); await CheckUpdate(true); });
         menu.Items.Add("Beenden", null, (_, _) => Exit());
         _tray.ContextMenuStrip = menu;
         _tray.DoubleClick += (_, _) => ShowWindow();
 
-        _h.GKeyPressed += i => BeginInvoke(() => Run(_s.GKeys[i], i));
         _poll.Tick += (_, _) => { Poll(); ShowCards(); };
         _apply.Tick += (_, _) => Flush();
         HandleCreated += (_, _) =>
@@ -167,6 +172,7 @@ sealed partial class MainForm : Form
         _poll.Stop(); _watch.Stop(); _updateTimer.Stop(); Flush();
         _universal?.Dispose();
         _h.CaptureGKeys(false); _h.Dispose();
+        _engine.StopAll(true);
         ReleaseMouse();
         _tray.Visible = false; _tray.Dispose();
         Application.Exit();
@@ -311,45 +317,40 @@ sealed partial class MainForm : Form
         Slider(p, 130, y + 130, 1, 20, Math.Clamp(z.PeriodMs / 1000, 1, 20), " s", v => { z.PeriodMs = v * 1000; Dirty("light"); });
     }
 
+    static void Underline(Graphics g, int x, int y)
+    {
+        float k = g.DpiX / 96;
+        var r = new RectangleF(x * k, y * k, 120 * k, 3 * k);
+        using var br = new System.Drawing.Drawing2D.LinearGradientBrush(r, Accent, Color.FromArgb(0, Accent), 0f);
+        g.FillRectangle(br, r);
+    }
+
+    static readonly string[] DeviceCats = { BindTypes.None, BindTypes.Mouse, BindTypes.Key, BindTypes.Macro, BindTypes.Text,
+        BindTypes.Media, BindTypes.Dpi, BindTypes.Function, BindTypes.Program };
+
     void BuildKeys(Surface p)
     {
-        var view = new DeviceView(Pictures.Load("headset")) { Bounds = new Rectangle(0, 68, 690, 350) };
-        foreach (var at in new PointF[] { new(0.572f, 0.782f), new(0.572f, 0.710f), new(0.553f, 0.644f) }) // Lage aus den G-HUB-Daten
-            view.Spots.Add(new Spot { Key = "G" + (view.Spots.Count + 1), OnPhoto = at, Left = true, Row = 2 - view.Spots.Count });
-        p.Controls.Add(view);
+        var view = new DeviceView(Model3D.Headset()) { Bounds = new Rectangle(14, 62, 862, 378), Sway = true };
+        for (int i = 0; i < 3; i++) view.Spots.Add(new Spot { Key = "G" + (i + 1), Part = i });
+        var panel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
+        p.Controls.Add(view); p.Controls.Add(panel);
 
         int key = 0;
-        var caption = Caption("", 28, 424);
-        var act = Combo(new Rectangle(30, 454, 260, 28), GKeyActions.All, _s.GKeys[0]);
-        var pick = Flat("Programm wählen …", new Rectangle(305, 453, 190, 30));
-        var path = new Txt { ForeColor = Dim, AutoEllipsis = true, Bounds = new Rectangle(30, 490, 630, 24) };
-        p.Controls.AddRange(new Control[] { caption, act, pick, path, Note("G-Taste am Headset anklicken und belegen.", 30, 540, 630, 30) });
-
         void Show()
         {
-            for (int i = 0; i < 3; i++)
-            {
-                var s = view.Spots[i];
-                s.Text = _s.GKeys[i] == GKeyActions.Program && !string.IsNullOrEmpty(_s.GKeyPrograms[i]) ? Path.GetFileNameWithoutExtension(_s.GKeyPrograms[i]) : _s.GKeys[i];
-                s.Selected = i == key;
-            }
-            caption.Text = "Taste G" + (key + 1);
-            bool was = _loading; _loading = true;
-            act.SelectedItem = _s.GKeys[key];
-            _loading = was;
-            pick.Visible = path.Visible = _s.GKeys[key] == GKeyActions.Program;
-            path.Text = _s.GKeyPrograms[key];
+            for (int i = 0; i < 3; i++) { view.Spots[i].Text = _s.GKeyBindings[i].ToString(); view.Spots[i].Selected = i == key; }
+            panel.Show("G" + (key + 1) + " am Headset", _s.GKeyBindings[key], DeviceCats,
+                "Taste am Headset anklicken, Art wählen, Aktion anklicken. Gespeichert wird sofort.");
             view.Redraw();
         }
         view.SpotClicked += i => { key = i; Show(); };
-        act.SelectedIndexChanged += (_, _) => { if (_loading) return; _s.GKeys[key] = act.Text; _s.Save(); Show(); };
-        pick.Click += (_, _) =>
+        panel.Changed += () => { _engine.StopAll(true); _s.Save(); Show(); };
+        _h.GKey += (i, down) =>
         {
-            using var d = new OpenFileDialog { Filter = "Programme und Verknüpfungen|*.exe;*.lnk;*.bat|Alle Dateien|*.*", DereferenceLinks = false };
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            _s.GKeyPrograms[key] = d.FileName; _s.Save(); Show();
+            _engine.HeadsetKey(i, down);
+            Post(() => { view.Spots[i].Lit = down; view.Redraw(); });
         };
-        _h.GKeyPressed += i => Post(async () => { view.Spots[i].Lit = true; view.Redraw(); await Task.Delay(300); view.Spots[i].Lit = false; view.Redraw(); });
+        _refresh.Add(Show);
         Show();
     }
 
@@ -490,7 +491,7 @@ sealed partial class MainForm : Form
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, int flags, IntPtr extra);
     static void Key(byte vk) { keybd_event(vk, 0, 1, IntPtr.Zero); keybd_event(vk, 0, 3, IntPtr.Zero); }
 
-    void Run(string action, int key)
+    void Run(string action)
     {
         switch (action)
         {
@@ -508,10 +509,6 @@ sealed partial class MainForm : Form
             case GKeyActions.Light:
                 bool on = _s.Logo.Effect == 0 && _s.Strips.Effect == 0;
                 _s.Logo.Effect = _s.Strips.Effect = on ? 1 : 0; Dirty("light"); break;
-            case GKeyActions.Program:
-                // Über den Explorer starten, damit das Programm ohne Administratorrechte läuft
-                if (File.Exists(_s.GKeyPrograms[key])) Process.Start("explorer.exe", "\"" + _s.GKeyPrograms[key] + "\"");
-                break;
         }
     }
 

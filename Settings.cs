@@ -20,6 +20,11 @@ sealed class Settings
     public Zone Strips { get; set; } = new();
     public string[] GKeys { get; set; } = { GKeyActions.PlayPause, GKeyActions.Next, GKeyActions.MicMute };
     public string[] GKeyPrograms { get; set; } = { "", "", "" };
+    // Headset G1–G3 (GKeys/GKeyPrograms oben stammen aus alten Versionen und werden übernommen)
+    public Binding[] GKeyBindings { get; set; }
+    // Lenkrad: 32 Tasten und 4 Richtungen des Steuerkreuzes
+    public const int WheelInputs = 36;
+    public Binding[] WheelButtons { get; set; }
     public int LowBatteryPercent { get; set; } = 15;
     public bool LockWanted { get; set; }
 
@@ -48,7 +53,8 @@ sealed class Settings
     public string UpdateMode { get; set; } = "auto"; // auto, notify, off
     public int UpdateHours { get; set; } = 6;
     public bool CloseToTray { get; set; } = true;
-    public bool Rain { get; set; } = true;
+    public bool Rain { get; set; } = true;              // bewegter Hintergrund
+    public string Design { get; set; } = "matrix";
     public string AccentColor { get; set; } = "#00E664";
 
     // Lenkrad G29
@@ -61,7 +67,7 @@ sealed class Settings
 
     public static string Folder => Path.GetDirectoryName(File_);
 
-    public static Settings Load() => Read(File_) ?? new Settings();
+    public static Settings Load() => Read(File_) ?? new Settings().Complete();
 
     /// <summary>Liest eine Einstellungsdatei; null = fehlt oder unbrauchbar.</summary>
     public static Settings Read(string file)
@@ -75,9 +81,25 @@ sealed class Settings
             s.UniversalButtons = Pad(s.UniversalButtons ?? Array.Empty<Binding>(), 5);
             s.Profiles ??= new();
             if (s.EqPreset == "Kopie von Ausgeglichen 1") s.EqPreset = "Ausgeglichen"; // alter Name der Vorlage
-            return s;
+            return s.Complete();
         }
         catch { return null; }
+    }
+
+    /// <summary>Fehlende Belegungen ergänzen (auch aus älteren Einstellungen).</summary>
+    public Settings Complete()
+    {
+        GKeyBindings = Pad(GKeyBindings ?? GKeys.Select((a, i) => FromAction(a, GKeyPrograms[i])).ToArray(), 3);
+        WheelButtons = Pad(WheelButtons ?? Array.Empty<Binding>(), WheelInputs);
+        return this;
+    }
+
+    static Binding FromAction(string action, string program)
+    {
+        int media = Array.IndexOf(new[] { GKeyActions.PlayPause, GKeyActions.Next, GKeyActions.Prev }, action);
+        if (media >= 0) return new Binding { Type = BindTypes.Media, Value = BindTypes.MediaValues[media] };
+        if (BindTypes.FunctionValues.Contains(action)) return new Binding { Type = BindTypes.Function, Value = action };
+        return action == GKeyActions.Program ? new Binding { Type = BindTypes.Program, Value = program } : new Binding();
     }
 
     static Binding[] Pad(Binding[] a, int n) => Enumerable.Range(0, n).Select(i => i < a.Length && a[i] != null ? a[i] : new Binding()).ToArray();

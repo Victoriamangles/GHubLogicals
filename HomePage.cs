@@ -13,22 +13,22 @@ sealed partial class MainForm
 
     void BuildHome()
     {
-        _home.Bounds = new Rectangle(0, 0, 880, 600);
-        _home.Controls.Add(new Txt { Text = "Deine Geräte", Font = new Font("Segoe UI Semibold", 24f), ForeColor = Fg, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, 18, 880, 50) });
-        _home.Controls.Add(new Txt { Text = "Gerät auswählen und einstellen – alles an einem Ort", ForeColor = Dim, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, 72, 880, 24) });
+        _home.Bounds = new Rectangle(0, 0, 1080, 720);
+        _home.Controls.Add(new Txt { Text = "Deine Geräte", Font = new Font("Segoe UI Semibold", 24f), ForeColor = Fg, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, 28, 1080, 50) });
+        _home.Controls.Add(new Txt { Text = "Gerät auswählen und einstellen – alles an einem Ort", ForeColor = Dim, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, 82, 1080, 24) });
         for (int i = 0; i < _cards.Length; i++)
         {
             int n = i;
-            _cards[i] = new DeviceCard(i) { Title = Devices[i].Name, Kind = new[] { "Lenkrad", "Headset", "Maus" }[i], Bounds = new Rectangle(22 + i * 284, 108, 268, 436) };
+            _cards[i] = new DeviceCard(i) { Title = Devices[i].Name, Kind = new[] { "Lenkrad", "Headset", "Maus" }[i], Bounds = new Rectangle(34 + i * 342, 122, 328, 534) };
             _cards[i].Click += (_, _) => SelectPage(Devices[n].Pages[0]);
             _home.Controls.Add(_cards[i]);
         }
-        var profiles = Flat("Profile", new Rectangle(22, 552, 268, 36));
+        var profiles = Flat("Profile", new Rectangle(34, 668, 328, 36));
         profiles.Click += (_, _) => SelectPage(9);
-        var settings = Flat("Einstellungen", new Rectangle(306, 552, 268, 36));
+        var settings = Flat("Einstellungen", new Rectangle(376, 668, 328, 36));
         settings.Click += (_, _) => SelectPage(10);
         _home.Controls.Add(profiles); _home.Controls.Add(settings);
-        _home.Controls.Add(new Txt { Text = "Version " + Updater.Current, ForeColor = Dim, TextAlign = ContentAlignment.MiddleRight, Bounds = new Rectangle(590, 559, 268, 24) });
+        _home.Controls.Add(new Txt { Text = "Version " + Updater.Current, ForeColor = Dim, TextAlign = ContentAlignment.MiddleRight, Bounds = new Rectangle(778, 674, 268, 24) });
         _body.Controls.Add(_home);
 
         _back = Flat("Alle Geräte", new Rectangle(0, 20, 190, 44));
@@ -76,6 +76,9 @@ sealed partial class MainForm
 sealed class DeviceCard : Control
 {
     readonly Image _photo;
+    readonly Model3D _model;
+    Image _shot;
+    int _shotKey;
     string _state = "–";
     bool _on, _hover;
     public string Title, Kind;
@@ -83,7 +86,10 @@ sealed class DeviceCard : Control
 
     public DeviceCard(int art)
     {
-        _photo = art == 0 ? Pictures.Load("g29") : Pictures.Load(art == 1 ? "headset" : "mouse_top");
+        var name = art == 0 ? "g29" : art == 1 ? "headset" : "mouse_top";
+        // ohne eigenes Foto (öffentliche Fassung) zeigt die Karte das 3D-Modell
+        if (Pictures.Has(name)) _photo = Pictures.Load(name);
+        else _model = art == 0 ? Model3D.Wheel() : art == 1 ? Model3D.Headset() : Model3D.Mouse();
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
         Cursor = Cursors.Hand;
     }
@@ -115,10 +121,10 @@ sealed class DeviceCard : Control
         for (int i = 5; i >= 1; i--)
         {
             using var halo = new SolidBrush(lit ? Color.FromArgb(13, accent) : Color.FromArgb(18, 0, 0, 0));
-            using var around = Matrix.Round(new RectangleF(r.X - i * s, r.Y - i * s + (lit ? 0 : 3 * s), r.Width + 2 * i * s, r.Height + 2 * i * s), (20 + i) * s);
+            using var around = Matrix.Round(new RectangleF(r.X - i * s, r.Y - i * s + (lit ? 0 : 3 * s), r.Width + 2 * i * s, r.Height + 2 * i * s), (20 * Backdrop.Corner + i) * s);
             g.FillPath(halo, around);
         }
-        using var shape = Matrix.Round(r, 20 * s);
+        using var shape = Matrix.Round(r, 20 * s * Backdrop.Corner);
         using (var fill = new LinearGradientBrush(area, Color.FromArgb(236, Matrix.Mix(MainForm.Card, accent, lit ? .2f : .1f)), Color.FromArgb(244, 5, 6, 9), 90f))
             g.FillPath(fill, shape);
         using (var disc = new GraphicsPath())
@@ -127,8 +133,16 @@ sealed class DeviceCard : Control
             using var light = new PathGradientBrush(disc) { CenterColor = Color.FromArgb(lit ? 105 : 62, accent), SurroundColors = new[] { Color.FromArgb(0, accent) } };
             g.FillPath(light, disc);
         }
-        float fit = Math.Min(228 * k / _photo.Width, 225 * k / _photo.Height) * (lit ? 1.05f : 1f);
-        g.DrawImage(_photo, (Width - _photo.Width * fit) / 2, 155 * k - _photo.Height * fit / 2 - (lit ? 6 * s : 0), _photo.Width * fit, _photo.Height * fit);
+        var photo = _photo;
+        if (photo == null)
+        {
+            int key = HashCode.Combine(accent.ToArgb(), Width);
+            if (_shot == null || _shotKey != key) { _shot?.Dispose(); _shot = Renderer.Snapshot(_model, (int)(250 * k), (int)(235 * k), accent); _shotKey = key; }
+            photo = _shot;
+        }
+        float fit = Math.Min(228 * k / photo.Width, 225 * k / photo.Height) * (lit ? 1.05f : 1f);
+        if (_photo == null) fit = lit ? 1.05f : 1f;
+        g.DrawImage(photo, (Width - photo.Width * fit) / 2, 155 * k - photo.Height * fit / 2 - (lit ? 6 * s : 0), photo.Width * fit, photo.Height * fit);
 
         using (var rim = new LinearGradientBrush(area, Color.FromArgb(lit ? 255 : 150, accent), Color.FromArgb(lit ? 150 : 70, MainForm.Line), 75f))
         using (var border = new Pen(rim, (lit ? 2 : 1) * s)) g.DrawPath(border, shape);
@@ -152,7 +166,7 @@ sealed class DeviceCard : Control
         TextRenderer.DrawText(g, _state, small, new Rectangle((int)(pill.X + 20 * s), (int)pill.Y, (int)(pill.Width - 22 * s), (int)pill.Height), _on ? MainForm.Fg : MainForm.Dim, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
 
         var go = new RectangleF(r.X + 20 * s, 392 * k, r.Width - 40 * s, 32 * k);
-        using (var path = Matrix.Round(go, 11 * s))
+        using (var path = Matrix.Round(go, 11 * s * Backdrop.Corner))
         {
             using var fill = new LinearGradientBrush(new RectangleF(go.X, go.Y - 1, go.Width, go.Height + 2),
                 lit ? Matrix.Mix(accent, Color.White, .18f) : Color.FromArgb(34, accent), lit ? Matrix.Mix(accent, Color.Black, .3f) : Color.FromArgb(14, accent), 90f);
