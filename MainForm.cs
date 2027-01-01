@@ -328,10 +328,19 @@ sealed partial class MainForm : Form
     static readonly string[] DeviceCats = { BindTypes.None, BindTypes.Mouse, BindTypes.Key, BindTypes.Macro, BindTypes.Text,
         BindTypes.Media, BindTypes.Dpi, BindTypes.Function, BindTypes.Program };
 
+    // Tasten am Headset-Foto (826 × 900): G1 unten, G2 Mitte, G3 oben
+    static PointF[] Hs(params float[] xy) => Spot.Px(826, 900, xy);
+    static readonly PointF[][] HeadsetKeys =
+    {
+        Hs(456,675.5f, 465,676, 489,695, 488,712.5f, 461,732.5f, 459,727.5f),
+        Hs(474,602, 480,611, 485,662.5f, 480,666, 460,664.5f, 456,657.5f, 452.5f,626, 457.5f,620),
+        Hs(419.5f,563, 455,551, 460,553, 474,579.5f, 447.5f,614, 444,607.5f, 435,590, 426,574),
+    };
+
     void BuildKeys(Surface p)
     {
-        var view = new DeviceView(Model3D.Headset()) { Bounds = new Rectangle(14, 62, 862, 378), Sway = true };
-        for (int i = 0; i < 3; i++) view.Spots.Add(new Spot { Key = "G" + (i + 1), Part = i });
+        var view = new DeviceView("headset", Model3D.Headset) { Bounds = new Rectangle(14, 62, 862, 378), Sway = true };
+        for (int i = 0; i < 3; i++) view.Spots.Add(new Spot { Key = "G" + (i + 1), Part = i, Poly = HeadsetKeys[i] });
         var panel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
         p.Controls.Add(view); p.Controls.Add(panel);
 

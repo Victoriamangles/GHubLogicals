@@ -87,7 +87,7 @@ sealed class DeviceCard : Control
     public DeviceCard(int art)
     {
         var name = art == 0 ? "g29" : art == 1 ? "headset" : "mouse_top";
-        // ohne eigenes Foto (öffentliche Fassung) zeigt die Karte das 3D-Modell
+        // ohne eigenes Foto (öffentliche Fassung) zeigt die Karte ersatzweise das Modell
         if (Pictures.Has(name)) _photo = Pictures.Load(name);
         else _model = art == 0 ? Model3D.Wheel() : art == 1 ? Model3D.Headset() : Model3D.Mouse();
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);

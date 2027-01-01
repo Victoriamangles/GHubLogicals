@@ -7,24 +7,52 @@ sealed partial class MainForm
     G29.Mode _wheelMode;
     long _wheelMask;
 
-    // Nummern wie Windows sie im PS3-Modus meldet (0 = Taste 1), 32–35 = Steuerkreuz; zugleich die Taste im 3D-Modell
-    static readonly (int Input, string Name, string Label)[] WheelSpots =
+    // Tasten auf dem Lenkrad-Foto (500 × 500)
+    static PointF[] Wp(params float[] xy) => Spot.Px(500, 500, xy);
+    static PointF[] Wo(float x, float y, float rx, float ry) => Spot.Oval(500, 500, x, y, rx, ry);
+
+    /// <summary>Halber Ring um das Drehrad (side: 1 = rechte Hälfte, -1 = linke).</summary>
+    static PointF[] Dial(int side) => Wp(Enumerable.Range(0, 18).SelectMany(n =>
     {
-        (32, "Steuerkreuz hoch", null), (33, "Steuerkreuz rechts", null), (34, "Steuerkreuz runter", null), (35, "Steuerkreuz links", null),
-        (3, "Dreieck", null), (2, "Kreis", null), (0, "Kreuz", null), (1, "Quadrat", null),
-        (5, "Schaltwippe links", null), (4, "Schaltwippe rechts", null), (7, "L2", null), (6, "R2", null), (11, "L3", null), (10, "R3", null),
-        (19, "Plus", null), (20, "Minus", null), (23, "Enter (Drehrad drücken)", null), (21, "Drehrad nach rechts", null), (22, "Drehrad nach links", null),
-        (8, "Share", null), (9, "Options", null), (24, "PS-Taste", null),
-        (12, "Schalthebel Gang 1", "1"), (13, "Schalthebel Gang 2", "2"), (14, "Schalthebel Gang 3", "3"),
-        (15, "Schalthebel Gang 4", "4"), (16, "Schalthebel Gang 5", "5"), (17, "Schalthebel Gang 6", "6"), (18, "Schalthebel Rückwärts", "R"),
+        float r = n < 9 ? 33 : 20, a = (-80 + (n < 9 ? n : 17 - n) * 20) * MathF.PI / 180;
+        return new[] { 317 + side * r * MathF.Cos(a), 312 + r * MathF.Sin(a) };
+    }).ToArray());
+
+    /// <summary>Feld für den Schalthebel, der nicht auf dem Foto ist.</summary>
+    static PointF[] Gear(int n)
+    {
+        float x = 1.08f + n % 2 * .19f, y = .22f + n / 2 * .15f;
+        return new PointF[] { new(x, y), new(x + .17f, y), new(x + .17f, y + .12f), new(x, y + .12f) };
+    }
+
+    // Nummern wie Windows sie im PS3-Modus meldet (0 = Taste 1), 32–35 = Steuerkreuz; zugleich die Taste im Ersatzmodell
+    static readonly (int Input, string Name, string Label, PointF[] Poly)[] WheelSpots =
+    {
+        (32, "Steuerkreuz hoch", null, Wo(154, 180, 8, 9)), (33, "Steuerkreuz rechts", null, Wo(166, 192, 9, 8)),
+        (34, "Steuerkreuz runter", null, Wo(154, 204, 8, 9)), (35, "Steuerkreuz links", null, Wo(142, 192, 9, 8)),
+        (3, "Dreieck", null, Wo(345.5f, 175, 8.5f, 8.5f)), (2, "Kreis", null, Wo(364, 192, 8.5f, 8.5f)),
+        (0, "Kreuz", null, Wo(345.5f, 210.5f, 8.5f, 8.5f)), (1, "Quadrat", null, Wo(328, 194.5f, 8.5f, 8.5f)),
+        (5, "Schaltwippe links", null, Wp(117,142, 134,146, 122,186, 112,188, 112,214, 86,222, 76,214, 82,188, 100,156)),
+        (4, "Schaltwippe rechts", null, Wp(383,142, 366,146, 378,186, 388,188, 388,214, 414,222, 424,214, 418,188, 400,156)),
+        (7, "L2", null, Wp(157,242, 168,237, 172,240, 172,257, 158,258)), (6, "R2", null, Wp(328,238, 340,242, 342,258, 328,257)),
+        (11, "L3", null, Wp(122,277, 142,277, 146,289, 128,294)), (10, "R3", null, Wp(358,277, 378,277, 372,294, 354,289)),
+        (19, "Plus", null, Wp(162,305, 166,297, 174,292, 190,292, 198,297, 202,305, 201,312, 163,312)),
+        (20, "Minus", null, Wp(163,314, 201,314, 202,321, 198,329, 190,334, 174,334, 166,329, 162,321)),
+        (23, "Enter (Drehrad drücken)", null, Wo(317, 312, 18, 18)),
+        (21, "Drehrad nach rechts", null, Dial(1)), (22, "Drehrad nach links", null, Dial(-1)),
+        (8, "Share", null, Wp(241,320, 261,320, 261,332, 241,332)), (9, "Options", null, Wp(241,335, 261,335, 261,348, 241,348)),
+        (24, "PS-Taste", null, Wp(241,351, 261,351, 261,366, 241,366)),
+        (12, "Schalthebel Gang 1", "1", Gear(0)), (13, "Schalthebel Gang 2", "2", Gear(1)), (14, "Schalthebel Gang 3", "3", Gear(2)),
+        (15, "Schalthebel Gang 4", "4", Gear(3)), (16, "Schalthebel Gang 5", "5", Gear(4)), (17, "Schalthebel Gang 6", "6", Gear(5)),
+        (18, "Schalthebel Rückwärts", "R", Gear(6)),
     };
 
     void BuildWheel(Surface p)
     {
         _wheelState = new Txt { ForeColor = Dim, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true, Bounds = new Rectangle(250, 24, 400, 28) };
         var swap = Flat("Lenkrad-Einstellungen", new Rectangle(660, 22, 216, 32));
-        var view = new DeviceView(Model3D.Wheel()) { Bounds = new Rectangle(14, 62, 862, 378) };
-        foreach (var w in WheelSpots) view.Spots.Add(new Spot { Key = w.Name, Label = w.Label, Part = w.Input });
+        var view = new DeviceView("g29", Model3D.Wheel) { Bounds = new Rectangle(14, 62, 862, 378) };
+        foreach (var w in WheelSpots) view.Spots.Add(new Spot { Key = w.Name, Label = w.Label, Part = w.Input, Poly = w.Poly });
         var panel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
         var setup = new Surface { Bounds = new Rectangle(100, 90, 690, 560), Visible = false };
         setup.Cards.Add(new Rectangle(14, 0, 662, 540));

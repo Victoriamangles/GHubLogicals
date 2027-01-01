@@ -10,7 +10,7 @@
     <AssemblyName>GHubLogicals</AssemblyName>
     <Product>GHub Logicals</Product>
     <AssemblyTitle>GHub Logicals</AssemblyTitle>
-    <Version>2.2.0</Version>
+    <Version>2.3.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>

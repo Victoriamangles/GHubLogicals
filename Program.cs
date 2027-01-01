@@ -72,31 +72,7 @@ static class Program
                 shot.Save($"{prefix}_{id}_{page}.png");
             }
         }
-        Models(prefix);
         form.Exit();
-    }
-
-    static void Models(string prefix)
-    {
-        var all = new (string N, Model3D M, (float, float)[] V)[] {
-            ("maus", Model3D.Mouse(), new[] { (MathF.PI + .55f, 1.05f), (MathF.PI, 1.5f), (-MathF.PI/2, .1f), (-2.3f, .45f) }),
-            ("hs", Model3D.Headset(), new[] { (-2.304f, .1745f), (-1.57f, .05f), (-.6f, .2f), (0f, 0f) }),
-            ("rad", Model3D.Wheel(), new[] { (.28f, .16f), (0f, 0f), (1.3f, .3f), (3.5f, .3f) }) };
-        foreach (var (n, m, views) in all)
-        {
-            using var sheet = new Bitmap(1600, 1200);
-            using var g = Graphics.FromImage(sheet);
-            for (int i = 0; i < views.Length; i++)
-            {
-                (m.Yaw, m.Pitch) = views[i];
-                using var v = new DeviceView(m) { Size = new Size(800, 600) };
-                foreach (var b in m.Parts.Select(p => p.Button).Where(b => b >= 0).Distinct()) v.Spots.Add(new Spot { Key = "x", Part = b });
-                using var bmp = new Bitmap(800, 600);
-                v.DrawToBitmap(bmp, new Rectangle(0, 0, 800, 600));
-                g.DrawImage(bmp, i % 2 * 800, i / 2 * 600, 800, 600);
-            }
-            sheet.Save($"{prefix}_{n}.png");
-        }
     }
 
     static void Log(string s)

@@ -12,7 +12,15 @@ sealed class Spot
     public string Key, Text = "";
     public string Label;        // Beschriftung auf der Taste (Gänge, unbekannte Mäuse)
     public bool Selected, Lit;
-    public int Part;            // Tastennummer im 3D-Modell
+    public int Part;            // Tastennummer im Ersatzmodell
+    public PointF[] Poly;       // Umriss, 0 bis 1 bezogen auf das Foto
+    public PointF[] At;         // Umriss auf dem Bildschirm
+
+    public static PointF[] Px(float w, float h, params float[] xy) =>
+        Enumerable.Range(0, xy.Length / 2).Select(i => new PointF(xy[2 * i] / w, xy[2 * i + 1] / h)).ToArray();
+
+    public static PointF[] Oval(float w, float h, float cx, float cy, float rx, float ry) =>
+        Enumerable.Range(0, 20).Select(i => new PointF((cx + rx * MathF.Cos(i * MathF.PI / 10)) / w, (cy + ry * MathF.Sin(i * MathF.PI / 10)) / h)).ToArray();
 }
 
 /// <summary>Zeichnet ein Modell in Software: Bildpunkte plus je Punkt die Tastennummer.</summary>
@@ -179,10 +187,12 @@ static class Renderer
     }
 }
 
-/// <summary>Drehbares 3D-Modell des Geräts mit anklickbaren, umrandeten Tasten.</summary>
+/// <summary>Foto des Geräts mit anklickbaren, umrandeten Tasten. Nur wenn kein Foto vorhanden ist
+/// (öffentliche Fassung ohne Herstellerbilder), steht dort ersatzweise das drehbare Modell.</summary>
 sealed class DeviceView : Control
 {
     Model3D _model;
+    Image _photo; Bitmap _scaled;      // Foto und dasselbe in Anzeigegröße
     public readonly List<Spot> Spots = new();
     public event Action<int> SpotClicked;
     /// <summary>Das Gerät bewegt sich leicht von selbst.</summary>
@@ -197,14 +207,24 @@ sealed class DeviceView : Control
     Point _down; bool _pressed, _dragged; float _yaw0, _pitch0;
     readonly System.Windows.Forms.Timer _anim = new() { Interval = 40 };
 
-    public DeviceView(Model3D model)
+    public DeviceView(string photo, Func<Model3D> model)
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
-        SetModel(model);
+        Show(photo, model);
         _anim.Tick += (_, _) => Animate();
     }
 
-    public void SetModel(Model3D model)
+    public bool HasPhoto => _photo != null;
+
+    public void Show(string photo, Func<Model3D> model)
+    {
+        _photo?.Dispose(); _photo = null; _model = null;
+        _scaled?.Dispose(); _scaled = null; _hover = -1;
+        if (Pictures.Has(photo)) { _photo = Pictures.Load(photo); Invalidate(); }
+        else SetModel(model());
+    }
+
+    void SetModel(Model3D model)
     {
         _model = model; _yaw = model.Yaw; _pitch = model.Pitch; _scale = 0; _picture = null;
         Invalidate();
@@ -216,15 +236,15 @@ sealed class DeviceView : Control
 
     // Nur bewegen, wenn die Seite wirklich zu sehen ist
     protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); _anim.Enabled = Visible; }
-    protected override void OnSizeChanged(EventArgs e) { _scale = 0; _picture = null; Invalidate(); base.OnSizeChanged(e); }
-    protected override void Dispose(bool disposing) { if (disposing) { _anim.Dispose(); _frame?.Dispose(); } base.Dispose(disposing); }
+    protected override void OnSizeChanged(EventArgs e) { _scaled?.Dispose(); _scaled = null; _scale = 0; _picture = null; Invalidate(); base.OnSizeChanged(e); }
+    protected override void Dispose(bool disposing) { if (disposing) { _anim.Dispose(); _frame?.Dispose(); _scaled?.Dispose(); _photo?.Dispose(); } base.Dispose(disposing); }
 
     void Animate()
     {
         if (!Visible || FindForm() is not { Visible: true, WindowState: not FormWindowState.Minimized }) return;
         _glowPhase += .15f;
         // Schwingen pausiert, solange eine Taste angepeilt oder gedreht wird
-        if (Sway && _hover < 0 && !_pressed) { _phase += .028f; _picture = null; Invalidate(); }
+        if (Sway && _photo == null && _hover < 0 && !_pressed) { _phase += .028f; _picture = null; Invalidate(); }
         else if (Spots.Any(s => s.Selected || s.Lit)) Invalidate();
     }
 
@@ -239,7 +259,7 @@ sealed class DeviceView : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (_pressed && (_dragged || Math.Abs(e.X - _down.X) + Math.Abs(e.Y - _down.Y) > 5))
+        if (_pressed && _photo == null && (_dragged || Math.Abs(e.X - _down.X) + Math.Abs(e.Y - _down.Y) > 5))
         {
             _dragged = true;
             _yaw = _yaw0 + (e.X - _down.X) * .009f;
@@ -251,7 +271,7 @@ sealed class DeviceView : Control
         {
             int h = Hit(e.Location);
             if (h != _hover) { _hover = h; Invalidate(); }
-            Cursor = h >= 0 ? Cursors.Hand : Cursors.SizeAll;
+            Cursor = h >= 0 ? Cursors.Hand : _photo != null ? Cursors.Default : Cursors.SizeAll;
         }
         base.OnMouseMove(e);
     }
@@ -271,13 +291,96 @@ sealed class DeviceView : Control
 
     protected override void OnDoubleClick(EventArgs e)
     {
-        if (_hover < 0) { _yaw = _model.Yaw; _pitch = _model.Pitch; _phase = 0; _picture = null; Invalidate(); }
+        if (_photo == null && _hover < 0) { _yaw = _model.Yaw; _pitch = _model.Pitch; _phase = 0; _picture = null; Invalidate(); }
         base.OnDoubleClick(e);
+    }
+
+    /// <summary>Taste unter dem Zeiger: die kleinste umschließende, sonst die nächstgelegene Kante.</summary>
+    int HitPhoto(Point p)
+    {
+        Place();
+        float best = 6 * DeviceDpi / 96f, area = float.MaxValue;
+        int inside = -1, close = -1;
+        for (int i = 0; i < Spots.Count; i++)
+        {
+            var a = Spots[i].At;
+            bool hit = false; float twice = 0;
+            for (int j = 0, k = a.Length - 1; j < a.Length; k = j++)
+            {
+                if ((a[j].Y > p.Y) != (a[k].Y > p.Y) && p.X < (a[k].X - a[j].X) * (p.Y - a[j].Y) / (a[k].Y - a[j].Y) + a[j].X) hit = !hit;
+                twice += a[k].X * a[j].Y - a[j].X * a[k].Y;
+                float dx = a[k].X - a[j].X, dy = a[k].Y - a[j].Y, len = dx * dx + dy * dy;
+                float t = len == 0 ? 0 : Math.Clamp(((p.X - a[j].X) * dx + (p.Y - a[j].Y) * dy) / len, 0, 1);
+                float ex = p.X - a[j].X - t * dx, ey = p.Y - a[j].Y - t * dy, d = MathF.Sqrt(ex * ex + ey * ey);
+                if (d < best) { best = d; close = i; }
+            }
+            if (hit && Math.Abs(twice) < area) { area = Math.Abs(twice); inside = i; }
+        }
+        return inside >= 0 ? inside : close;
+    }
+
+    SizeF Fit()
+    {
+        float k = DeviceDpi / 96f;
+        float fit = Math.Min((Width - 24 * k) / _photo.Width, (Height - 30 * k) / _photo.Height);
+        return new SizeF(Math.Max(1, (int)(_photo.Width * fit)), Math.Max(1, (int)(_photo.Height * fit)));
+    }
+
+    /// <summary>Lage des Fotos im Fenster; Umrisse der Tasten dazu umrechnen.</summary>
+    Point Place()
+    {
+        var size = Fit();
+        int x = (int)(Width - size.Width) / 2, y = (int)(Height - 22 * DeviceDpi / 96f - size.Height) / 2;
+        foreach (var s in Spots) s.At = s.Poly.Select(p => new PointF(x + p.X * size.Width, y + p.Y * size.Height)).ToArray();
+        return new Point(x, y);
+    }
+
+    void PaintPhoto(Graphics g, float k)
+    {
+        var at = Place();
+        if (_scaled == null)
+        {
+            var size = Fit();
+            _scaled = new Bitmap((int)size.Width, (int)size.Height, PixelFormat.Format32bppPArgb);
+            using var s = Graphics.FromImage(_scaled);
+            s.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            s.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            s.DrawImage(_photo, 0, 0, _scaled.Width, _scaled.Height);
+        }
+        g.DrawImageUnscaled(_scaled, at);
+
+        var accent = MainForm.Accent;
+        float pulse = (MathF.Sin(_glowPhase * 2) + 1) / 2;
+        using var label = new Font("Segoe UI Semibold", 9.5f);
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        for (int i = 0; i < Spots.Count; i++)
+        {
+            var s = Spots[i];
+            using var path = new GraphicsPath();
+            path.AddPolygon(s.At);
+            bool hover = i == _hover, on = s.Selected || s.Lit;
+            if (on || hover)
+            {
+                using var fill = new SolidBrush(s.Lit ? Color.FromArgb(170, Color.White) : Color.FromArgb(s.Selected ? 55 + (int)(45 * pulse) : 45, accent));
+                g.FillPath(fill, path);
+            }
+            else if (s.Label != null) { using var back = new SolidBrush(Color.FromArgb(200, MainForm.Card)); g.FillPath(back, path); }
+            float wide = on ? 7 + 4 * pulse : hover ? 7 : 4;
+            using (var soft = new Pen(Color.FromArgb(on || hover ? 90 : 45, accent), wide * k) { LineJoin = LineJoin.Round }) g.DrawPath(soft, path);
+            using (var pen = new Pen(s.Lit ? Color.White : on || hover ? Matrix.Mix(accent, Color.White, .35f) : Color.FromArgb(215, accent), (on || hover ? 2.2f : 1.4f) * k) { LineJoin = LineJoin.Round })
+                g.DrawPath(pen, path);
+            if (s.Label != null)
+            {
+                using var fg = new SolidBrush(MainForm.Fg);
+                g.DrawString(s.Label, label, fg, path.GetBounds(), center);
+            }
+        }
     }
 
     /// <summary>Taste unter dem Zeiger, mit ein paar Bildpunkten Fangbereich.</summary>
     int Hit(Point p)
     {
+        if (_photo != null) return HitPhoto(p);
         if (_picture == null) return _hover;
         for (int r = 0; r <= 6; r += 2)
             for (int dy = -r; dy <= r; dy += 2)
@@ -361,23 +464,27 @@ sealed class DeviceView : Control
             using var glow = new PathGradientBrush(path) { CenterColor = Color.FromArgb(70, MainForm.Accent), SurroundColors = new[] { Color.Transparent } };
             g.FillPath(glow, path);
         }
-        Prepare();
-        Compose();
-        g.DrawImageUnscaled(_frame, 0, 0);
-
         using var label = new Font("Segoe UI Semibold", 9.5f);
-        using var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        using var fg = new SolidBrush(MainForm.Fg);
-        foreach (var s in Spots)
-            if (s.Label != null && s.Part < _middle.Length && _middle[s.Part] is { IsEmpty: false } c)
-                g.DrawString(s.Label, label, fg, c, centre);
+        if (_photo != null) PaintPhoto(g, k);
+        else
+        {
+            Prepare();
+            Compose();
+            g.DrawImageUnscaled(_frame, 0, 0);
+    
+            using var centre = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            using var fg = new SolidBrush(MainForm.Fg);
+            foreach (var s in Spots)
+                if (s.Label != null && s.Part < _middle.Length && _middle[s.Part] is { IsEmpty: false } c)
+                    g.DrawString(s.Label, label, fg, c, centre);
+        }
 
         // eine Zeile unten: Name und Belegung der angepeilten bzw. gewählten Taste
         int at = _hover >= 0 && _hover < Spots.Count ? _hover : Spots.FindIndex(s => s.Selected);
         if (at >= 0)
             TextRenderer.DrawText(g, $"{Spots[at].Key}  –  {Spots[at].Text}", label, new Rectangle(0, Height - (int)(22 * k), Width, (int)(22 * k)), MainForm.Fg,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-        TextRenderer.DrawText(g, "Ziehen = drehen · Doppelklick = Ausgangsansicht", Font, new Rectangle(Width - (int)(360 * k), (int)(4 * k), (int)(346 * k), (int)(22 * k)), MainForm.Dim,
+        if (_photo == null) TextRenderer.DrawText(g, "Ziehen = drehen · Doppelklick = Ausgangsansicht", Font, new Rectangle(Width - (int)(360 * k), (int)(4 * k), (int)(346 * k), (int)(22 * k)), MainForm.Dim,
             TextFormatFlags.Right | TextFormatFlags.SingleLine);
     }
 }

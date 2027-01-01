@@ -78,12 +78,28 @@ sealed partial class MainForm
     bool Any => _s.UniversalMouse;
     Binding[] Layer => Any ? _s.UniversalButtons : _layer ? _s.ShiftButtons : _s.Buttons;
 
-    // Reihenfolge wie die Maus ihre Tasten meldet; die Nummer ist zugleich die Taste im 3D-Modell.
+    // Reihenfolge wie die Maus ihre Tasten meldet; die Nummer ist zugleich die Taste im Ersatzmodell.
     // Gemessen am Gerät: die Fadenkreuz-Taste am Daumen meldet sich als Nummer 8, die Taste hinter dem Rad als 4.
     static readonly string[] G502Names =
     {
         "G1 · Linksklick", "G2 · Rechtsklick", "G3 · Radklick", "G4 · Daumen hinten", "G9 · hinterm Rad", "G5 · Daumen vorn",
         "Rad nach links", "Rad nach rechts", "G6 · DPI-Shift-Taste (Fadenkreuz)", "G8 · vorn links", "G7 · links hinten",
+    };
+    // Umrisse auf dem Foto (806 × 660), gleiche Reihenfolge wie die Namen
+    static PointF[] M(params float[] xy) => Spot.Px(806, 660, xy);
+    static readonly PointF[][] G502Shapes =
+    {
+        M(477,43, 563,17, 567,377, 435,419, 457,180, 473,47),
+        M(646,4, 730,53, 767,143, 769,315, 657,348),
+        M(590,130, 603,125, 627,128, 635,133, 637,247, 623,252, 590,250, 583,245),
+        M(117,444, 130,437, 166,500, 151,501, 150,520),
+        M(600,342, 626,334, 627,368, 607,375, 600,370),
+        M(238,155, 245,135, 333,122, 333,142),
+        M(542,177, 567,167, 568,213, 542,203),
+        M(653,173, 673,180, 675,202, 653,210),
+        M(172,193, 242,183, 282,237, 213,247),
+        M(453,48, 472,47, 458,177, 428,172, 442,67),
+        M(422,200, 456,183, 438,355, 407,317, 405,293),
     };
     // „Jede Maus“: Mitte, Daumen hinten, Daumen vorn, Rad links, Rad rechts
     static readonly (string Name, int Part)[] AnySpots =
@@ -102,13 +118,21 @@ sealed partial class MainForm
         if (key == _spotKey) return;
         _spotKey = key;
         _mouseView.Spots.Clear();
-        _mouseView.SetModel(g502 || Any ? Model3D.Mouse() : Model3D.OtherMouse(count));
+        _mouseView.Show(g502 || Any ? "mouse" : "mouse_top", () => g502 || Any ? Model3D.Mouse() : Model3D.OtherMouse(count));
         for (int i = 0; i < count; i++)
         {
-            if (Any) _mouseView.Spots.Add(new Spot { Key = AnySpots[i].Name, Part = AnySpots[i].Part });
-            else if (g502) _mouseView.Spots.Add(new Spot { Key = G502Names[i], Part = i });
-            // Unbekanntes Modell: die Lage der Tasten ist nicht bekannt, deshalb beschriftete Felder neben der Maus
-            else _mouseView.Spots.Add(new Spot { Key = $"Taste G{i + 1}", Part = i, Label = i is 0 or 1 or 2 or 3 or 5 or 6 or 7 ? null : $"G{i + 1}" });
+            if (Any) _mouseView.Spots.Add(new Spot { Key = AnySpots[i].Name, Part = AnySpots[i].Part, Poly = G502Shapes[AnySpots[i].Part] });
+            else if (g502) _mouseView.Spots.Add(new Spot { Key = G502Names[i], Part = i, Poly = G502Shapes[i] });
+            else
+            {
+                // Unbekanntes Modell: die Lage der Tasten ist nicht bekannt, deshalb beschriftete Felder neben der Maus
+                float x = i % 2 == 0 ? -.3f : 1.06f, y = .06f + i / 2 * .115f;
+                _mouseView.Spots.Add(new Spot
+                {
+                    Key = $"Taste G{i + 1}", Part = i, Label = !_mouseView.HasPhoto && (i is 0 or 1 or 2 or 3 or 5 or 6 or 7) ? null : $"G{i + 1}",
+                    Poly = new PointF[] { new(x, y), new(x + .24f, y), new(x + .24f, y + .09f), new(x, y + .09f) }
+                });
+            }
         }
         if (_selected >= count) _selected = count > 1 ? 1 : 0;
         ShowBinding();
@@ -116,7 +140,7 @@ sealed partial class MainForm
 
     void BuildMouseKeys(Surface p)
     {
-        _mouseView = new DeviceView(Model3D.Mouse()) { Bounds = new Rectangle(14, 62, 862, 378) };
+        _mouseView = new DeviceView("mouse", Model3D.Mouse) { Bounds = new Rectangle(14, 62, 862, 378) };
         _mouseView.SpotClicked += i => { _selected = i; ShowBinding(); };
         _mousePanel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
         _mousePanel.Changed += SaveBindings;
