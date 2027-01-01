@@ -258,12 +258,60 @@ sealed class Model3D
         return .5f * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u);
     }
 
-    // ---------- Maus G502 X Plus (Umrisse in Bildpunkten der Draufsicht, 376 × 543) ----------
+    // ---------- Beschriftungen (Strichschrift auf 4 × 6 Feldern) ----------
 
-    const float Mm = .243f, Mx = 212, My = 272;
-    static float ML(float y) => Curve(y, (0, 150), (8, 105), (30, 72), (80, 58), (150, 47), (220, 50), (300, 64), (370, 58), (430, 55), (480, 70), (520, 112), (542, 180));
-    static float MR(float y) => Curve(y, (0, 250), (8, 305), (30, 338), (80, 357), (150, 372), (220, 374), (300, 364), (370, 354), (430, 345), (480, 322), (520, 285), (542, 215));
-    static float MH(float y) => Curve(y, (0, 13), (40, 21), (110, 30), (200, 37), (300, 41), (380, 38), (450, 30), (505, 19), (542, 8));
+    static readonly Dictionary<char, string> Glyphs = new()
+    {
+        ['0'] = "00 40 46 06 00", ['1'] = "15 26 20;10 30", ['2'] = "06 46 43 03 00 40", ['3'] = "06 46 40 00;13 43",
+        ['4'] = "06 03 43;46 40", ['5'] = "46 06 03 43 40 00", ['6'] = "46 06 00 40 43 03", ['7'] = "06 46 20",
+        ['8'] = "00 40 46 06 00;03 43", ['9'] = "43 03 06 46 40 00", ['G'] = "46 06 00 40 43 23", ['L'] = "06 00 40",
+        ['R'] = "00 06 46 43 03;23 40", ['S'] = "46 06 03 43 40 00", ['H'] = "00 06;40 46;03 43", ['A'] = "00 04 26 44 40;03 43",
+        ['E'] = "46 06 00 40;03 33", ['O'] = "00 40 46 06 00", ['P'] = "00 06 46 43 03", ['T'] = "06 46;26 20",
+        ['I'] = "26 20", ['N'] = "00 06 40 46", ['+'] = "13 33;22 24", ['-'] = "13 33",
+    };
+
+    /// <summary>Flacher Strich auf einer Fläche (Breite in Millimetern).</summary>
+    void Stroke(Func<Vector2, float, Vector3> map, Vector2 a, Vector2 b, float width, float h, int steps = 5)
+    {
+        int l = -1, r = -1;
+        for (int i = 0; i <= steps; i++)
+        {
+            var q = Vector2.Lerp(a, b, (float)i / steps);
+            var p = map(q, h);
+            var dir = map(Vector2.Lerp(a, b, Math.Min(1, (i + .5f) / steps)), h) - map(Vector2.Lerp(a, b, Math.Max(0, (i - .5f) / steps)), h);
+            var side = Vector3.Cross(map(q, h + 1) - p, dir);
+            if (side.LengthSquared() < 1e-10f) continue;
+            side = Vector3.Normalize(side) * (width / 2);
+            int l2 = V(p - side), r2 = V(p + side);
+            if (l >= 0) { Tri(l, r, r2); Tri(l, r2, l2); }
+            l = l2; r = r2;
+        }
+    }
+
+    void Line(Func<Vector2, float, Vector3> map, Vector2[] p, float width, float h)
+    {
+        for (int i = 0; i + 1 < p.Length; i++) Stroke(map, p[i], p[i + 1], width, h);
+    }
+
+    /// <summary>Schrift mittig um „at“; right/up: eine Buchstabenbreite bzw. -höhe in Koordinaten der Fläche.</summary>
+    void Text(Func<Vector2, float, Vector3> map, string s, Vector2 at, Vector2 right, Vector2 up, float width, float h)
+    {
+        float x = -(s.Length * 1.45f - .45f) / 2;
+        foreach (var c in s)
+        {
+            if (Glyphs.TryGetValue(c, out var g))
+                foreach (var line in g.Split(';'))
+                    Line(map, line.Split(' ').Select(t => at + right * (x + (t[0] - '0') / 4f) + up * ((t[1] - '0') / 6f - .5f)).ToArray(), width, h);
+            x += 1.45f;
+        }
+    }
+
+    // ---------- Maus G502 X Plus (Umrisse in Bildpunkten der Herstelleraufnahme von oben) ----------
+
+    const float Mm = .219f, Mx = 537, My = 372;
+    static float ML(float y) => Curve(y, (72, 488), (80, 455), (95, 434), (130, 414), (190, 394), (300, 378), (390, 376), (460, 386), (530, 404), (590, 428), (640, 472), (665, 515), (672, 545));
+    static float MR(float y) => Curve(y, (72, 612), (80, 640), (100, 656), (160, 669), (240, 678), (330, 686), (420, 690), (500, 686), (570, 668), (630, 636), (665, 594), (672, 558));
+    static float MH(float y) => Curve(y, (72, 14), (110, 20), (162, 26), (252, 31), (342, 36), (432, 41), (505, 40), (582, 32), (636, 22), (672, 10));
     const float Ex = .5f, Ey = .72f;
 
     static Vector3 MouseAt(float px, float py, float y) => new((Mx - px) * Mm, y - 18, (My - py) * Mm);
@@ -279,8 +327,8 @@ sealed class Model3D
     static Func<Vector2, float, Vector3> OnTop => (q, h) =>
     {
         // nicht bis an die steile Kante, sonst sticht das Gehäuse durch die Taste
-        float py = Math.Clamp(q.Y, 3, 539), mid = (ML(py) + MR(py)) / 2, half = (MR(py) - ML(py)) / 2;
-        float px = Math.Clamp(q.X, mid - half * .9f, mid + half * .9f);
+        float py = Math.Clamp(q.Y, 74, 670), mid = (ML(py) + MR(py)) / 2, half = (MR(py) - ML(py)) / 2;
+        float px = Math.Clamp(q.X, mid - half * .94f, mid + half * .94f);
         Vector3 At(float x, float y) => MouseAt(x, y, MouseTop(x, y));
         var n = Vector3.Cross(At(px + 2, py) - At(px - 2, py), At(px, py + 2) - At(px, py - 2));
         n = Vector3.Normalize(n.Y < 0 ? -n : n);
@@ -296,103 +344,172 @@ sealed class Model3D
         return MouseAt(mid - half * c - h / Mm, py, q.Y);
     };
 
-    public static Model3D Mouse() => BuildMouse(true);
+    public static Model3D Mouse() => Load("mouse.ghm", MathF.PI + .5f, .95f);
 
     static Model3D BuildMouse(bool logitech)
     {
-        var m = new Model3D { Yaw = MathF.PI + .55f, Pitch = 1.0f };
+        var m = new Model3D { Yaw = MathF.PI + .5f, Pitch = .95f };
+        var matte = Rgb(36, 37, 41);
+        var piano = Rgb(16, 17, 21);
 
-        m.Use(Rgb(38, 40, 45), .25f);
+        m.Use(matte, .2f);
         var rings = new List<Vector3[]>();
-        for (int i = 0; i <= 80; i++)
+        for (int i = 0; i <= 90; i++)
         {
-            float py = 1 + 540f * (.5f - .5f * MathF.Cos(MathF.PI * i / 80));
+            float py = 73 + 598f * (.5f - .5f * MathF.Cos(MathF.PI * i / 90));
             float mid = (ML(py) + MR(py)) / 2, half = (MR(py) - ML(py)) / 2, high = MH(py);
+            // die Unterseite steigt zur Spitze hin an
+            float low = Curve(py, (72, 6), (120, 0), (200, -3), (640, -3), (672, 1));
             var r = new List<Vector3>();
             for (int k = 0; k <= 48; k++)
             {
                 float t = MathF.PI * k / 48;
-                r.Add(MouseAt(mid - half * Se(MathF.Cos(t), Ex), py, high * MathF.Pow(MathF.Max(0, MathF.Sin(t)), Ey)));
+                r.Add(MouseAt(mid - half * Se(MathF.Cos(t), Ex), py, Math.Max(low, high * MathF.Pow(MathF.Max(0, MathF.Sin(t)), Ey))));
             }
-            r.Add(MouseAt(mid + half * .9f, py, -3)); r.Add(MouseAt(mid - half * .9f, py, -3));
+            r.Add(MouseAt(mid + half * .88f, py, low)); r.Add(MouseAt(mid - half * .88f, py, low));
             rings.Add(r.ToArray());
         }
         m.Loft(rings);
 
-        // Daumenauflage
-        m.Use(Rgb(30, 32, 36), .12f);
-        m.Patch(Pts(70, 262, 40, 278, 8, 335, 2, 420, 12, 478, 52, 505, 100, 500, 84, 400, 92, 300),
-            (q, h) => MouseAt(q.X, q.Y, h + 2 + Math.Max(0, q.X - 30) * .03f), 5, 26, 3, 3);
-
-        void Top(int button, int shade, Vector2[] shape, float radius, float height = 1.1f, float gloss = .5f)
+        // Daumenflügel: ausgestellte Auflage mit gerillter Gummierung
+        float Out(float v) => Curve(v, (318, 376), (345, 353), (420, 330), (505, 322), (538, 340), (562, 390), (590, 428));
+        float Rise(float v) => Curve(v, (318, 8), (360, 13), (420, 15), (470, 16), (540, 13), (590, 7));
+        Vector3 Wing(float v, float t)    // t: 0 = an der Wand, 1 = Außenkante
         {
-            m.Use(Rgb(shade, shade + 3, shade + 9), gloss, button);
-            m.Patch(shape, OnTop, height, radius, 4.5f, 5);
+            float inner = ML(v) + 14, x = inner + (Math.Min(Out(v), ML(v)) - inner) * t;
+            return MouseAt(x, v, -3 + (Rise(v) + 3) * (1 - MathF.Pow(t, 1.7f)) + 2.2f * (1 - t * t * t * t));
+        }
+        m.Use(Rgb(29, 30, 33), .14f);
+        var wing = new List<Vector3[]>();
+        for (int i = 0; i <= 40; i++)
+        {
+            float v = 320 + 268f * i / 40;
+            var r = Enumerable.Range(0, 13).Select(k => Wing(v, k / 12f)).ToList();
+            r.Add(MouseAt(Math.Min(Out(v), ML(v)) + 6, v, -4)); r.Add(MouseAt(ML(v) + 14, v, -4));
+            wing.Add(r.ToArray());
+        }
+        m.Loft(wing);
+        m.Use(Rgb(58, 61, 67), .3f);
+        for (float v0 = 322; v0 < 540; v0 += 13)
+        {
+            float a = v0;
+            m.Tube(t => Wing(Math.Min(585, a + 62 * t), .12f + .86f * t) + new Vector3(0, .25f, 0), 14, Vector3.UnitY, .4f, .4f, 1, 6);
         }
 
+        void Top(int button, Color c, Vector2[] shape, float radius, float height = 1.1f, float gloss = .25f)
+        {
+            m.Use(c, gloss, button);
+            m.Patch(shape, OnTop, height, radius, 3.5f, 6);
+        }
+
+        // G1 / G2 – die großen Haupttasten
+        var main = Rgb(40, 41, 46);
+        Top(0, main, Pts(458, 80, 499, 77, 499, 383, 450, 396, 398, 414, 412, 360, 438, 300, 443, 225, 446, 130), 9, .9f);
+        Top(1, main, Pts(576, 77, 636, 82, 655, 108, 668, 170, 678, 250, 684, 328, 632, 352, 576, 381), 9, .9f);
+        var mark = Rgb(120, 124, 132);
         if (logitech)
         {
-            // G1 / G2 – die großen Haupttasten
-            Top(0, 50, Pts(110, 24, 150, 9, 187, 6, 187, 318, 150, 312, 118, 292, 104, 262, 101, 200, 107, 100), 14);
-            Top(1, 50, Pts(264, 6, 312, 14, 338, 32, 357, 90, 368, 180, 366, 300, 330, 318, 264, 334), 14);
-            // G8 (vorn) und G7 auf der linken Schulter
-            Top(9, 66, Pts(76, 62, 103, 40, 100, 118, 96, 147, 58, 157, 61, 108), 9, 1.5f);
-            Top(10, 66, Pts(57, 165, 95, 155, 96, 205, 101, 244, 78, 252, 56, 226, 52, 195), 9, 1.5f);
-        }
-        else
-        {
-            Top(0, 50, Pts(110, 24, 150, 9, 187, 6, 187, 318, 118, 292, 101, 200, 107, 100), 14);
-            Top(1, 50, Pts(264, 6, 312, 14, 357, 90, 368, 180, 366, 300, 264, 334), 14);
+            // G8 (vorn) und G7: schmale Klavierlack-Tasten auf der linken Schulter
+            Top(9, piano, Pts(442, 118, 439, 214, 401, 238, 406, 190, 419, 148), 5, 1.8f, 1f);
+            Top(10, piano, Pts(438, 222, 435, 296, 412, 350, 394, 352, 392, 300, 398, 249), 5, 1.8f, 1f);
+            m.Use(mark, .2f, 9); m.Text(OnTop, "G8", new(420, 196), new(8, 0), new(0, -13), .5f, 2.2f);
+            m.Use(mark, .2f, 10); m.Text(OnTop, "G7", new(414, 268), new(8, 0), new(0, -13), .5f, 2.2f);
         }
 
-        // Mittelsteg
-        m.Use(Rgb(27, 29, 33), .65f);
-        m.Patch(Pts(192, 8, 260, 8, 259, 328, 225, 336, 194, 326), OnTop, .5f, 10, 2, 8);
+        // Mittelsteg mit Akku-Anzeige
+        m.Use(Rgb(25, 26, 30), .45f);
+        m.Patch(Pts(503, 74, 572, 74, 573, 396, 556, 412, 520, 412, 505, 396), OnTop, .5f, 10, 2, 8);
+        m.Use(Rgb(17, 18, 21), .8f);
+        m.Patch(Pts(505, 76, 570, 76, 569, 100, 506, 100), OnTop, .9f, 5, 2, 6);
+        m.Use(Rgb(70, 235, 110), 0, -1, true);
+        m.Stroke(OnTop, new(522, 139), new(546, 133), 1.6f, 1.2f);
 
-        // Rad nach links / rechts
-        Top(6, 72, Pts(193, 166, 206, 148, 206, 186), 4, 2.2f);
-        Top(7, 72, Pts(258, 166, 245, 148, 245, 186), 4, 2.2f);
+        // Rad nach links / rechts, Pfeilmarken daneben
+        Top(6, Rgb(52, 55, 62), Pts(508, 225, 517, 207, 517, 243), 3, 1.6f, .6f);
+        Top(7, Rgb(52, 55, 62), Pts(566, 225, 557, 207, 557, 243), 3, 1.6f, .6f);
+        m.Use(mark, .2f);
+        m.Line(OnTop, Pts(490, 219, 482, 225, 490, 231), .45f, 1.6f);
+        m.Line(OnTop, Pts(584, 219, 592, 225, 584, 231), .45f, 1.6f);
 
-        // Mausrad
-        float wy = MouseTop(225, 165) - 6;
-        Vector3 wc = MouseAt(225.5f, 165, wy);
+        // Mausrad in dunkler Mulde
+        m.Use(Rgb(8, 9, 11), .1f);
+        m.Patch(Pts(517, 168, 557, 168, 557, 284, 517, 284), OnTop, .8f, 16, 2, 6);
+        Vector3 wc = MouseAt(537, 226, MouseTop(537, 226) - 6.5f);
         void Wheel(Color c, float gloss, int button, float x, float r, int around = 56)
         {
             m.Use(c, gloss, button);
-            m.Loft(new[] { (-x, r - 1.8f), (-x * .75f, r), (x * .75f, r), (x, r - 1.8f) }
+            m.Loft(new[] { (-x, r - 2.2f), (-x * .72f, r), (-x * .3f, r - .7f), (x * .3f, r - .7f), (x * .72f, r), (x, r - 2.2f) }
                 .Select(s => Ring(around, a => wc + new Vector3(s.Item1, s.Item2 * MathF.Sin(a), s.Item2 * MathF.Cos(a)))).ToList());
         }
-        Wheel(Rgb(20, 21, 23), .15f, 2, 4.6f, 11.6f);
-        for (int i = 0; i < 26; i++) // Riffelung
+        Wheel(Rgb(30, 31, 35), .45f, 2, 4.3f, 11.8f);
+        for (int i = 0; i < 30; i++) // schräge Riffelung
         {
-            float a = i * MathF.Tau / 26;
-            m.Use(Rgb(62, 66, 72), .4f, 2);
-            var o = wc + new Vector3(0, MathF.Sin(a), MathF.Cos(a)) * 11.6f;
-            m.Tube(t => o + new Vector3(-3.4f + 6.8f * t, 0, 0), 3, Vector3.UnitY, .45f, .45f, 1, 8);
+            float a = i * MathF.Tau / 30;
+            m.Use(Rgb(66, 70, 77), .5f, 2);
+            m.Tube(t => { float b = a + .12f * t; return wc + new Vector3(-2.9f + 5.8f * t, 11.3f * MathF.Sin(b), 11.3f * MathF.Cos(b)); }, 4, Vector3.UnitY, .32f, .32f, 1, 6);
         }
 
         // Radmodus (nur mechanisch) und G9
         if (logitech)
         {
-            Top(-1, 92, Oval(218, 247, 13, 15), 4, 1.4f, .7f);
-            Top(4, 92, Pts(206, 282, 231, 281, 229, 310, 208, 311), 6, 1.5f, .7f);
+            m.Use(Rgb(10, 11, 13), .3f);
+            m.Patch(Pts(519, 293, 556, 293, 556, 386, 519, 386), OnTop, .8f, 7, 2, 6);
+            var cap = Rgb(62, 66, 73);
+            Top(-1, cap, Pts(523, 297, 551, 297, 551, 330, 523, 330), 5, 2.6f, .7f);
+            Top(4, cap, Pts(523, 349, 551, 349, 551, 381, 523, 381), 5, 2.6f, .7f);
+            m.Use(Rgb(175, 180, 190), .2f);
+            var ring = Oval(537, 313, 8, 8, 14);
+            for (int i = 0; i < 14; i += 2) m.Stroke(OnTop, ring[i], ring[i + 1], .5f, 3.2f, 2);
+            m.Use(Rgb(175, 180, 190), .2f, 4);
+            m.Text(OnTop, "G9", new(537, 365), new(8, 0), new(0, -13), .5f, 3.2f);
         }
 
-        // Daumentasten: G4 hinten, G5 vorn, DPI-Shift als Flügel davor
-        void Side(int button, Vector2[] shape, float radius, float height)
+        // G-Zeichen auf dem Handballen
+        m.Use(Rgb(76, 79, 86), .3f);
+        m.Line(OnTop, Pts(478, 435, 466, 426, 450, 426, 434, 438, 431, 456, 440, 470, 456, 476, 470, 470, 477, 458), 1.5f, .3f);
+        m.Line(OnTop, Pts(458, 448, 481, 447, 479, 462), 1.5f, .3f);
+
+        // Seite: Klavierlack-Feld, G4 hinten, G5 vorn, DPI-Shift darunter
+        m.Use(piano, .45f);
+        m.Patch(Pts(150, 7, 300, 12, 500, 13, 520, 25, 420, 27, 250, 23, 150, 14), OnSide, .4f, 8, 1.5f, 9);
+        void Side(int button, Color c, Vector2[] shape, float radius, float height)
         {
-            m.Use(Rgb(84, 90, 100), .6f, button);
-            m.Patch(shape, OnSide, height, radius, 4, 7);
+            m.Use(c, .8f, button);
+            m.Patch(shape, OnSide, height, radius, 3, 7);
         }
+        var thumb = Rgb(42, 44, 50);
         // Umrisse als (Bildzeile, Höhe): kleine Bildzeile = vorn
-        Side(3, Pts(250, 13, 312, 15, 326, 20, 318, 27, 254, 26), 5, 2.2f);
-        Side(5, Pts(178, 14, 240, 13, 243, 26, 192, 27, 172, 21), 5, 2.2f);
-        if (logitech) Side(8, Pts(102, 5, 166, 7, 172, 14, 158, 20, 112, 17), 5, 4f);
+        Side(5, thumb, Pts(266, 16.5f, 382, 17, 388, 23.5f, 278, 22.5f, 260, 19.5f), 4, 2.6f);
+        Side(3, thumb, Pts(398, 17, 488, 16.5f, 500, 20, 486, 24, 400, 23.5f), 4, 2.6f);
+        m.Use(mark, .2f, 5); m.Text(OnSide, "G5", new(322, 19.4f), new(11, 0), new(0, 3), .45f, 4.2f);
+        m.Use(mark, .2f, 3); m.Text(OnSide, "G4", new(444, 20.3f), new(11, 0), new(0, 3.2f), .45f, 3);
+        if (logitech)
+        {
+            Side(8, thumb, Pts(232, 10, 366, 11, 372, 15, 250, 14.5f), 3, 3.4f);
+            Side(8, thumb, Pts(256, 3, 344, 3.5f, 362, 11, 248, 10.5f), 4, 5);
+            m.Use(mark, .2f, 8);
+            var dot = Oval(0, 0, 1, 1, 12).Select(q => new Vector2(308 + q.X * 10, 7.2f + q.Y * 2.1f)).ToArray();
+            for (int i = 0; i < 12; i++) m.Stroke(OnSide, dot[i], dot[(i + 1) % 12], .4f, 5.6f, 2);
+        }
 
-        // Lichtleiste hinten
-        m.Use(Color.White, 0, -1, true);
-        foreach (var path in new[] { Pts(84, 350, 100, 388, 135, 428, 200, 460, 270, 468, 318, 446, 338, 418), Pts(270, 468, 284, 492, 290, 504) })
-            m.Tube(t => OnTop(Spline(path, t), .15f), 90, Vector3.UnitY, .75f, .75f, 1, 8);
+        // Lichtleiste: läuft von der linken Flanke über den Rücken und gabelt sich
+        var violet = Rgb(196, 70, 225); var blue = Rgb(70, 190, 255);
+        Color Mix(float t) => Color.FromArgb((int)(violet.R + (blue.R - violet.R) * t), (int)(violet.G + (blue.G - violet.G) * t), (int)(violet.B + (blue.B - violet.B) * t));
+        void Strip(Func<float, Vector3> path, float from, float to, float w0, float w1)
+        {
+            for (int i = 0; i < 14; i++)
+            {
+                float a = i / 14f, b = (i + 1) / 14f;
+                m.Use(Mix(from + (to - from) * a), 0, -1, true);
+                float w = w0 + (w1 - w0) * a;
+                m.Tube(t => path(a + (b - a) * t), 6, Vector3.UnitY, w, w, 1, 8);
+            }
+        }
+        Strip(t => OnSide(Spline(Pts(385, 26, 430, 27, 470, 27.8f), t), .5f), 0, .05f, .5f, 1.2f);
+        var join = OnSide(new(470, 27.8f), .5f);
+        var back = Pts(412, 512, 448, 544, 515, 566, 590, 560, 632, 532, 650, 494);
+        Strip(t => t < .12f ? Vector3.Lerp(join, OnTop(back[0], .25f), t / .12f) + new Vector3(-1.2f, 1.2f, 0) * MathF.Sin(MathF.PI * t / .12f) : OnTop(Spline(back, (t - .12f) / .88f), .25f), .05f, 1, 1.25f, .6f);
+        Strip(t => OnTop(Spline(Pts(628, 536, 610, 590, 596, 642), t), .25f), .95f, 1, .9f, .35f);
         return m;
     }
 
@@ -411,185 +528,28 @@ sealed class Model3D
         return m;
     }
 
-    // ---------- Headset G935 (x: linke Hörmuschel = +x, Blickrichtung des Trägers = +z) ----------
+    // ---------- Aus Blender gebaute Modelle (blender\*.py) ----------
 
-    public static Model3D Headset()
+    static Model3D Load(string name, float yaw, float pitch)
     {
-        var m = new Model3D { Yaw = -2.12f, Pitch = .12f };
-
-        // Bügel
-        Vector3 Band(float t, float r, float x) { float a = MathF.PI * t; return new Vector3(MathF.Cos(a) * x, 14 + MathF.Sin(a) * r, -4); }
-        m.Use(Rgb(36, 38, 43), .55f);
-        m.Tube(t => Band(.06f + .88f * t, 100, 88), 60, Vector3.UnitZ, 17, 5.5f, .45f);
-        m.Use(Rgb(22, 23, 26), .08f);
-        m.Tube(t => Band(.2f + .6f * t, 90, 80), 44, Vector3.UnitZ, 14, 5.5f, .7f);
-        m.Use(Color.White, 0, -1, true);
-        m.Tube(t => Band(.3f + .4f * t, 106, 93), 30, Vector3.UnitZ, .9f, .9f, 1, 8);
-
-        foreach (int side in new[] { 1, -1 })
+        using var r = new BinaryReader(typeof(Model3D).Assembly.GetManifestResourceStream(name));
+        var m = new Model3D { Yaw = yaw, Pitch = pitch };
+        r.ReadInt32();                                   // Kennung "GHM1"
+        for (int i = r.ReadInt32(); i > 0; i--)
+            m.Parts.Add(new Part(Color.FromArgb(r.ReadInt32()), r.ReadSingle(), r.ReadInt32(), r.ReadBoolean()));
+        var normals = new Vector3[r.ReadInt32()];
+        Vector3 Read() => new(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        for (int i = 0; i < normals.Length; i++) { m.P.Add(Read()); normals[i] = Read(); }
+        for (int i = r.ReadInt32(); i > 0; i--)
         {
-            float s = side;
-            // Gabel zwischen Bügel und Muschel
-            m.Use(Rgb(52, 55, 62), .6f);
-            m.Tube(t => new Vector3(s * (86 + 9 * MathF.Sin(t * MathF.PI * .7f)), 36 - 44 * t, -5), 20, Vector3.UnitZ, 9, 4, .5f);
-
-            // Muschel: Querschnitte von innen nach außen, leicht nach oben gezogen
-            Vector3[] Cup(float x, float ry, float rz, float exp = .72f) => Ring(64, a =>
-            {
-                float c = Se(MathF.Cos(a), exp), n = Se(MathF.Sin(a), exp);
-                return new Vector3(s * x, -40 + ry * n, rz * c * (1 - .1f * n) - 4 - 6 * n);
-            });
-            m.Use(Rgb(33, 35, 40), .55f);
-            m.Loft(new[] { Cup(78, 48, 35), Cup(84, 55, 41), Cup(96, 56, 42), Cup(104, 52, 38), Cup(108, 44, 31), Cup(110, 30, 20) });
-            // Außenplatte mit Kante
-            m.Use(Rgb(46, 49, 56), .8f);
-            m.Patch(Pts(-22, 34, 6, 40, 20, 8, 12, -34, -6, -38, -24, -4),
-                (q, h) => new Vector3(s * (109.6f + h), -40 + q.Y, q.X - 2), 2.4f, 9, 2.5f, 7);
-            // Lichtstreifen am vorderen und hinteren Rand
-            m.Use(Color.White, 0, -1, true);
-            m.Tube(t => { float a = -1.05f + 2.1f * t; return new Vector3(s * 104.6f, -40 + 47 * MathF.Sin(a), 33 * MathF.Cos(a) - 2 - 6 * MathF.Sin(a)); }, 36, Vector3.UnitX, 1.3f, 1.3f, 1, 10);
-            // G-Zeichen
-            m.Tube(t => { float a = .5f + 5.2f * t; return new Vector3(s * 112.6f, -62 + 6 * MathF.Sin(a), -1 + 6 * MathF.Cos(a)); }, 30, Vector3.UnitX, .9f, .9f, 1, 8);
-
-            // Polster
-            m.Use(Rgb(24, 25, 28), .06f);
-            var pad = new List<Vector3[]>();
-            for (int i = 0; i <= 64; i++)
-            {
-                float a = i * MathF.Tau / 64, c = Se(MathF.Cos(a), .75f), n = Se(MathF.Sin(a), .75f);
-                var centre = new Vector3(s * 68, -40 + 42 * n, 28 * c - 4 - 4 * n);
-                var outward = Vector3.Normalize(new Vector3(0, n, c));
-                pad.Add(Ring(18, b => centre + outward * (12 * MathF.Cos(b)) + Vector3.UnitX * (s * 11 * MathF.Sin(b))));
-            }
-            m.Loft(pad, true, false);
-            m.Use(Rgb(16, 17, 20), .02f);
-            m.Loft(new[] { Cup(72, 34, 22), Cup(79, 40, 28) });
+            for (int k = 0; k < 3; k++) m.T.Add(r.ReadInt32());
+            m.Of.Add(r.ReadUInt16());
         }
-
-        // Tastenleiste hinten an der linken Muschel
-        var up = Vector3.Normalize(new Vector3(0, 1, .06f));
-        var across = Vector3.Normalize(new Vector3(.82f, 0, .57f));   // zeigt nach außen-vorn
-        var origin = new Vector3(94, -40, -41);
-        var right = -across;
-        var face = Plane(origin, right, up);
-        var outN = Vector3.Normalize(Vector3.Cross(right, up));
-        if (outN.Z > 0) face = Plane(origin, across, up);
-        m.Use(Rgb(26, 28, 32), .4f);
-        m.Patch(Pts(-12, -44, 12, -44, 13, 36, -11, 40), (q, h) => face(q, h - 2.5f), 5, 9, 3, 6);
-        void Key(int button, Vector2[] shape, float radius)
-        {
-            m.Use(Rgb(82, 88, 98), .65f, button);
-            m.Patch(shape, (q, h) => face(q, h + 2.2f), 3.2f, radius, 1.8f, 5);
-        }
-        Key(0, Pts(-8, -30, 8, -28, 8, -13, -8, -15), 4);    // G1 unten
-        Key(1, Pts(-8, -10, 8, -8, 8, 7, -8, 5), 4);         // G2 Mitte
-        Key(2, Pts(-8, 10, 8, 12, 8, 26, -8, 24), 4);        // G3 oben
-        m.Use(Rgb(40, 44, 50), .5f);
-        m.Patch(Box(-4, 29, 8, 6), (q, h) => face(q, h + 2.2f), 2.4f, 2.5f, 1.2f, 5);   // Ein/Aus
-        m.Use(Rgb(58, 62, 70), .5f);
-        m.Patch(Oval(0, -37, 4, 6), (q, h) => face(q, h + 2), 3, 1, 1.5f, 4);           // Lautstärkerad
-
-        // Mikrofonarm (links vorn)
-        Vector3 Mic(float t)
-        {
-            Vector3 a = new(100, -68, 20), b = new(108, -100, 68), c = new(62, -92, 92);
-            return Vector3.Lerp(Vector3.Lerp(a, b, t), Vector3.Lerp(b, c, t), t);
-        }
-        m.Use(Rgb(28, 30, 34), .5f);
-        m.Tube(Mic, 40, Vector3.UnitY, 3.4f, 3.4f, 1, 14);
-        m.Use(Rgb(20, 21, 24), .15f);
-        m.Tube(t => Mic(.9f + .1f * t) + new Vector3(-12, 0, 5) * t, 12, Vector3.UnitY, 7, 7, .8f, 20);
+        m._normals = normals;
         return m;
     }
 
-    // ---------- Lenkrad G29 (Umrisse in Bildpunkten des Vorderbilds, Mitte 250/232) ----------
+    public static Model3D Headset() => Load("headset.ghm", -2.304f, .1745f);
 
-    static Func<Vector2, float, Vector3> Face(float z) => (q, h) => new Vector3((q.X - 250) * .68f, (232 - q.Y) * .68f, z + h);
-
-    public static Model3D Wheel()
-    {
-        var m = new Model3D { Yaw = .28f, Pitch = .16f };
-        const float Rim = 140, Thick = 17;
-
-        // Kranz mit blauer Mittenmarke
-        void Arc(Color c, float gloss, float from, float to, int steps, float w, float r = Rim, float z = 0)
-        {
-            m.Use(c, gloss);
-            m.Tube(t => { float a = from + (to - from) * t; return new Vector3(r * MathF.Cos(a), r * MathF.Sin(a), z); }, steps, Vector3.UnitZ, w, w, .9f, 28);
-        }
-        const float Half = MathF.PI / 2, Mark = .055f;
-        Arc(Rgb(30, 31, 34), .22f, Half + Mark, Half + MathF.Tau - Mark, 150, Thick);
-        Arc(Rgb(0, 150, 214), .5f, Half - Mark, Half + Mark, 6, Thick + .2f);
-        Arc(Rgb(74, 78, 86), .2f, 0, MathF.Tau, 150, .9f, Rim - Thick + 1, Thick * .55f);
-
-        void Plate(Color c, float gloss, float z, float height, float radius, Vector2[] shape, int button = -1)
-        {
-            m.Use(c, gloss, button);
-            m.Patch(shape, Face(z), height, radius, 3, 14, true);
-        }
-
-        // Metallspeichen und Nabe
-        var metal = Rgb(112, 116, 124);
-        Plate(metal, .8f, -8, 8, 14, Pts(55, 215, 120, 196, 180, 160, 320, 160, 380, 196, 445, 215, 440, 275, 385, 290, 345, 330, 330, 372, 300, 445, 268, 445, 262, 385, 238, 385, 232, 445, 200, 445, 170, 372, 155, 330, 115, 290, 60, 275));
-        Plate(Rgb(34, 35, 39), .35f, 0, 9, 16, Pts(118, 168, 190, 150, 310, 150, 382, 168, 392, 232, 342, 252, 318, 282, 182, 282, 158, 252, 108, 232));
-        Plate(Rgb(24, 25, 28), .6f, 9, 8, 40, Oval(250, 232, 56, 56, 40));
-        Plate(Rgb(70, 74, 82), .7f, 17, 2, 4, Oval(250, 232, 30, 30));
-        for (int i = 0; i < 6; i++)
-            Plate(Rgb(150, 154, 162), .9f, 17, 1.6f, 1, Oval(250 + 43 * MathF.Cos(i * MathF.PI / 3), 232 + 43 * MathF.Sin(i * MathF.PI / 3), 4, 4, 10));
-
-        var key = Rgb(46, 49, 55);
-        void Key(int input, Vector2[] shape, Color? c = null, float z = 9, float height = 5) => Plate(c ?? key, .65f, z, height, 5, shape, input);
-
-        // Steuerkreuz
-        Plate(Rgb(22, 23, 26), .3f, 9, 2, 6, Oval(154, 192, 25, 25));
-        Key(32, Pts(148, 171, 160, 171, 160, 186, 154, 191, 148, 186));
-        Key(33, Pts(175, 186, 175, 198, 160, 198, 155, 192, 160, 186));
-        Key(34, Pts(160, 213, 148, 213, 148, 198, 154, 193, 160, 198));
-        Key(35, Pts(133, 198, 133, 186, 148, 186, 153, 192, 148, 198));
-        // Aktionstasten
-        Plate(Rgb(22, 23, 26), .3f, 9, 2, 6, Oval(346, 192, 33, 33));
-        Key(3, Oval(345.5f, 175, 9, 9)); Key(2, Oval(364, 192, 9, 9));
-        Key(0, Oval(345.5f, 210.5f, 9, 9)); Key(1, Oval(328, 194.5f, 9, 9));
-        // Schaltwippen hinter den Speichen
-        var paddle = Rgb(156, 160, 170);
-        Key(5, Pts(106, 140, 134, 134, 138, 150, 122, 196, 112, 226, 92, 234, 74, 228, 68, 196, 84, 162), paddle, -30, 8);
-        Key(4, Pts(394, 140, 366, 134, 362, 150, 378, 196, 388, 226, 408, 234, 426, 228, 432, 196, 416, 162), paddle, -30, 8);
-        var blue = Rgb(0, 138, 200);
-        Key(7, Pts(156, 242, 172, 238, 174, 258, 158, 260), blue, 0, 8);
-        Key(6, Pts(328, 238, 344, 242, 342, 260, 326, 258), blue, 0, 8);
-        Key(11, Pts(121, 275, 143, 275, 147, 290, 127, 296), blue, 0, 8);
-        Key(10, Pts(357, 275, 379, 275, 373, 296, 353, 290), blue, 0, 8);
-        // Plus / Minus
-        Key(19, Pts(161, 312, 163, 300, 174, 292, 190, 292, 201, 300, 203, 312), null, 2, 9);
-        Key(20, Pts(161, 315, 203, 315, 201, 326, 190, 335, 174, 335, 163, 326), null, 2, 9);
-        // Drehrad: zwei Ringhälften und Druckknopf
-        var red = Rgb(196, 36, 34);
-        Vector2[] Dial(int side) => Enumerable.Range(0, 20).Select(n =>
-        {
-            float r = n < 10 ? 34 : 20, a = (-84 + (n < 10 ? n : 19 - n) * 168f / 9) * MathF.PI / 180;
-            return new Vector2(317 + side * r * MathF.Cos(a), 312 + r * MathF.Sin(a));
-        }).ToArray();
-        Plate(Rgb(30, 31, 34), .4f, 0, 6, 8, Oval(317, 312, 37, 37, 36));
-        Key(21, Dial(1), red, 6, 7); Key(22, Dial(-1), red, 6, 7);
-        Key(23, Oval(317, 312, 17, 17), Rgb(120, 124, 132), 6, 10);
-        // Share, Options, PS
-        Plate(Rgb(22, 23, 26), .3f, 0, 5, 5, Box(234, 290, 34, 82));
-        Key(8, Box(240, 320, 22, 12), null, 5, 4); Key(9, Box(240, 336, 22, 12), null, 5, 4); Key(24, Oval(251, 360, 10, 8), null, 5, 4);
-
-        // Lenksäule und Fuß
-        m.Use(Rgb(28, 29, 33), .3f);
-        m.Tube(t => new Vector3(0, -t * 26, -16 - 70 * t), 14, Vector3.UnitX, 42, 40, .6f);
-        m.Use(Rgb(22, 23, 26), .2f);
-        m.Tube(t => new Vector3(-108 + 216 * t, -122, -78), 8, Vector3.UnitY, 30, 34, .35f);
-
-        // Schalthebel „Driving Force Shifter“ daneben
-        Plate(Rgb(30, 32, 36), .4f, -20, 16, 16, Box(520, 108, 160, 300));
-        Plate(Rgb(20, 21, 24), .2f, -4, 4, 20, Oval(600, 146, 24, 24));
-        for (int n = 0; n < 7; n++)
-        {
-            float x = 535 + n % 2 * 70, y = 185 + n / 2 * 52;
-            Key(12 + n, Box(x, y, 60, 40), Rgb(70, 75, 84), -4, 8);
-        }
-        return m;
-    }
+    public static Model3D Wheel() => Load("wheel.ghm", .28f, .16f);
 }

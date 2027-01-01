@@ -70,7 +70,6 @@ static class Renderer
         var key = Vector3.Normalize(new Vector3(-.45f, .7f, .55f));
         var fill = Vector3.Normalize(new Vector3(.75f, .15f, .45f));
         var half = Vector3.Normalize(key + Vector3.UnitZ);
-        var tint = new Vector3(accent.R, accent.G, accent.B);
 
         const int Bands = 24;
         var bins = new List<int>[Bands];
@@ -95,7 +94,7 @@ static class Renderer
                 int minX = Math.Max(0, (int)Math.Min(x0, Math.Min(x1, x2))), maxX = Math.Min(w - 1, (int)Math.Max(x0, Math.Max(x1, x2)) + 1);
                 int minY = Math.Max(top, (int)Math.Min(y0, Math.Min(y1, y2))), maxY = Math.Min(bottom - 1, (int)Math.Max(y0, Math.Max(y1, y2)) + 1);
                 var part = m.Parts[m.Of[t / 3]];
-                var basis = part.Glow ? tint * .75f + new Vector3(64) : new Vector3(part.Color.R, part.Color.G, part.Color.B);
+                var basis = new Vector3(part.Color.R, part.Color.G, part.Color.B);   // Leuchtteile in Originalfarbe
                 float inv = 1 / area;
                 for (int y = minY; y <= maxY; y++)
                 {
@@ -116,11 +115,16 @@ static class Renderer
                         {
                             var n = Vector3.Normalize(nv[i0] * u + nv[i1] * v + nv[i2] * s);
                             if (n.Z < 0) n = -n;
-                            float diffuse = .5f + .8f * Math.Max(0, Vector3.Dot(n, key)) + .35f * Math.Max(0, Vector3.Dot(n, fill));
+                            float diffuse = .45f + .75f * Math.Max(0, Vector3.Dot(n, key)) + .3f * Math.Max(0, Vector3.Dot(n, fill));
                             float spec = Math.Max(0, Vector3.Dot(n, half));
                             spec *= spec; spec *= spec; spec *= spec; spec *= spec; spec *= spec;   // hoch 32
                             float rim = 1 - n.Z; rim = rim * rim * rim;
-                            c = basis * diffuse + new Vector3(spec * part.Gloss * 180 + Math.Max(0, n.Y) * part.Gloss * 24) + tint * (rim * .42f);
+                            // neutrales Studiolicht: Glanzteile spiegeln zwei weiche Lichtkästen (oben und seitlich)
+                                var mirror = 2 * n.Z * n - Vector3.UnitZ;
+                                float box = Soft(mirror.Y, .42f, .85f) + .7f * Soft(mirror.X, -.92f, -.55f) + .4f * Soft(mirror.X, .7f, .95f);
+                                float shine = Math.Max(0, part.Gloss - .3f);
+                                c = basis * diffuse + new Vector3(spec * part.Gloss * 170 + box * shine * shine * 72 + Math.Max(0, n.Y) * part.Gloss * 16)
+                                    + new Vector3(120, 128, 140) * (rim * .3f);
                         }
                         c = Vector3.Clamp(c, Vector3.Zero, new Vector3(255));
                         color[at] = unchecked((int)0xFF000000) | (int)c.X << 16 | (int)c.Y << 8 | (int)c.Z;
@@ -149,6 +153,12 @@ static class Renderer
             }
         });
         return result;
+    }
+
+    static float Soft(float v, float from, float to)
+    {
+        float e = Math.Min(v - from, to - v) / .09f;
+        return e <= 0 ? 0 : e >= 1 ? 1 : e * e * (3 - 2 * e);
     }
 
     /// <summary>Ruhiges Bild eines Modells, z. B. für die Karten der Übersicht.</summary>

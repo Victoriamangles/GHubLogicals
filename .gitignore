@@ -4,3 +4,6 @@ publish/
 release/
 bilder/
 *.user
+__pycache__/
+*.blend
+*.blend1

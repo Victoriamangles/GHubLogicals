@@ -80,7 +80,7 @@ static class Program
     {
         var all = new (string N, Model3D M, (float, float)[] V)[] {
             ("maus", Model3D.Mouse(), new[] { (MathF.PI + .55f, 1.05f), (MathF.PI, 1.5f), (-MathF.PI/2, .1f), (-2.3f, .45f) }),
-            ("hs", Model3D.Headset(), new[] { (-2.12f, .12f), (-1.57f, .05f), (-.6f, .2f), (0f, 0f) }),
+            ("hs", Model3D.Headset(), new[] { (-2.304f, .1745f), (-1.57f, .05f), (-.6f, .2f), (0f, 0f) }),
             ("rad", Model3D.Wheel(), new[] { (.28f, .16f), (0f, 0f), (1.3f, .3f), (3.5f, .3f) }) };
         foreach (var (n, m, views) in all)
         {
