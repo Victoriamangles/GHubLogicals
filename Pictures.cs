@@ -6,7 +6,7 @@ namespace GHubLogicals;
 /// Herstellerfotos gehören nicht in das öffentliche Repository – deshalb die Zeichnungen.</summary>
 static class Pictures
 {
-    static readonly string[] Names = { "g29", "headset", "mouse", "mouse_top" };
+    static readonly string[] Names = { "g29", "headset", "mouse", "mouse_side", "mouse_top" };
     public static string Folder => Path.Combine(Settings.Folder, "bilder");
 
     /// <summary>Gibt es ein eingebettetes oder selbst abgelegtes Foto?</summary>

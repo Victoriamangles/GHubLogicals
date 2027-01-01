@@ -60,6 +60,14 @@ static class Program
             form.DrawToBitmap(bmp, new Rectangle(Point.Empty, form.Size));
             bmp.Save($"{prefix}{p}.png");
         }
+        form.TurnMouse();
+        form.SelectPage(5);
+        Application.DoEvents(); Thread.Sleep(200); Application.DoEvents();
+        using (var side = new Bitmap(form.Width, form.Height))
+        {
+            form.DrawToBitmap(side, new Rectangle(Point.Empty, form.Size));
+            side.Save($"{prefix}5seite.png");
+        }
         foreach (var (id, _) in Backdrop.Designs)
         {
             form.SetDesign(id);

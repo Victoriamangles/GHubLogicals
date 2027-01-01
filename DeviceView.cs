@@ -11,10 +11,34 @@ sealed class Spot
 {
     public string Key, Text = "";
     public string Label;        // Beschriftung auf der Taste (Gänge, unbekannte Mäuse)
-    public bool Selected, Lit;
+    public bool Selected;
     public int Part;            // Tastennummer im Ersatzmodell
-    public PointF[] Poly;       // Umriss, 0 bis 1 bezogen auf das Foto
-    public PointF[] At;         // Umriss auf dem Bildschirm
+    public PointF[][] Polys = Array.Empty<PointF[]>();  // Umrisse, 0 bis 1 bezogen auf das Foto; leer = in dieser Ansicht nicht zu sehen
+    public PointF[] Poly { set => Polys = new[] { value }; }
+    public PointF[][] At = Array.Empty<PointF[]>();     // Umrisse auf dem Bildschirm
+
+    /// <summary>Ecken abrunden: jede Ecke wird durch einen Bogen ersetzt, der höchstens bis zur Mitte der Kanten reicht.</summary>
+    public static PointF[] Smooth(float radius, PointF[] p)
+    {
+        var result = new List<PointF>();
+        for (int i = 0; i < p.Length; i++)
+        {
+            PointF c = p[i], a = Toward(c, p[(i + p.Length - 1) % p.Length]), b = Toward(c, p[(i + 1) % p.Length]);
+            for (int n = 0; n <= 6; n++)
+            {
+                float t = n / 6f, u = 1 - t;
+                result.Add(new PointF(u * u * a.X + 2 * u * t * c.X + t * t * b.X, u * u * a.Y + 2 * u * t * c.Y + t * t * b.Y));
+            }
+        }
+        return result.ToArray();
+
+        PointF Toward(PointF from, PointF to)
+        {
+            float dx = to.X - from.X, dy = to.Y - from.Y, len = MathF.Sqrt(dx * dx + dy * dy);
+            float t = len == 0 ? 0 : Math.Min(radius / len, .5f);
+            return new PointF(from.X + dx * t, from.Y + dy * t);
+        }
+    }
 
     public static PointF[] Px(float w, float h, params float[] xy) =>
         Enumerable.Range(0, xy.Length / 2).Select(i => new PointF(xy[2 * i] / w, xy[2 * i + 1] / h)).ToArray();
@@ -195,6 +219,8 @@ sealed class DeviceView : Control
     Image _photo; Bitmap _scaled;      // Foto und dasselbe in Anzeigegröße
     public readonly List<Spot> Spots = new();
     public event Action<int> SpotClicked;
+    /// <summary>Das Foto wurde zur Seite gezogen: Gerät wenden.</summary>
+    public event Action Turned;
     /// <summary>Das Gerät bewegt sich leicht von selbst.</summary>
     public bool Sway;
 
@@ -245,7 +271,7 @@ sealed class DeviceView : Control
         _glowPhase += .15f;
         // Schwingen pausiert, solange eine Taste angepeilt oder gedreht wird
         if (Sway && _photo == null && _hover < 0 && !_pressed) { _phase += .028f; _picture = null; Invalidate(); }
-        else if (Spots.Any(s => s.Selected || s.Lit)) Invalidate();
+        else if (Spots.Any(s => s.Selected)) Invalidate();
     }
 
     float Yaw => _yaw + (Sway ? MathF.Sin(_phase) * .13f : 0);
@@ -281,7 +307,8 @@ sealed class DeviceView : Control
         if (e.Button == MouseButtons.Left)
         {
             _pressed = false;
-            if (!_dragged && Hit(e.Location) is int i && i >= 0) SpotClicked?.Invoke(i);
+            if (_photo != null && Math.Abs(e.X - _down.X) > 40 * DeviceDpi / 96f) Turned?.Invoke();
+            else if (!_dragged && Hit(e.Location) is int i && i >= 0) SpotClicked?.Invoke(i);
             if (_dragged) { _picture = null; Invalidate(); }   // wieder fein rechnen
         }
         base.OnMouseUp(e);
@@ -302,8 +329,8 @@ sealed class DeviceView : Control
         float best = 6 * DeviceDpi / 96f, area = float.MaxValue;
         int inside = -1, close = -1;
         for (int i = 0; i < Spots.Count; i++)
+        foreach (var a in Spots[i].At)
         {
-            var a = Spots[i].At;
             bool hit = false; float twice = 0;
             for (int j = 0, k = a.Length - 1; j < a.Length; k = j++)
             {
@@ -331,7 +358,7 @@ sealed class DeviceView : Control
     {
         var size = Fit();
         int x = (int)(Width - size.Width) / 2, y = (int)(Height - 22 * DeviceDpi / 96f - size.Height) / 2;
-        foreach (var s in Spots) s.At = s.Poly.Select(p => new PointF(x + p.X * size.Width, y + p.Y * size.Height)).ToArray();
+        foreach (var s in Spots) s.At = s.Polys.Select(a => a.Select(p => new PointF(x + p.X * size.Width, y + p.Y * size.Height)).ToArray()).ToArray();
         return new Point(x, y);
     }
 
@@ -356,18 +383,19 @@ sealed class DeviceView : Control
         for (int i = 0; i < Spots.Count; i++)
         {
             var s = Spots[i];
+            if (s.At.Length == 0) continue;
             using var path = new GraphicsPath();
-            path.AddPolygon(s.At);
-            bool hover = i == _hover, on = s.Selected || s.Lit;
+            foreach (var a in s.At) path.AddPolygon(a);
+            bool hover = i == _hover, on = s.Selected;
             if (on || hover)
             {
-                using var fill = new SolidBrush(s.Lit ? Color.FromArgb(170, Color.White) : Color.FromArgb(s.Selected ? 55 + (int)(45 * pulse) : 45, accent));
+                using var fill = new SolidBrush(Color.FromArgb(on ? 55 + (int)(45 * pulse) : 45, accent));
                 g.FillPath(fill, path);
             }
             else if (s.Label != null) { using var back = new SolidBrush(Color.FromArgb(200, MainForm.Card)); g.FillPath(back, path); }
             float wide = on ? 7 + 4 * pulse : hover ? 7 : 4;
             using (var soft = new Pen(Color.FromArgb(on || hover ? 90 : 45, accent), wide * k) { LineJoin = LineJoin.Round }) g.DrawPath(soft, path);
-            using (var pen = new Pen(s.Lit ? Color.White : on || hover ? Matrix.Mix(accent, Color.White, .35f) : Color.FromArgb(215, accent), (on || hover ? 2.2f : 1.4f) * k) { LineJoin = LineJoin.Round })
+            using (var pen = new Pen(on || hover ? Matrix.Mix(accent, Color.White, .35f) : Color.FromArgb(215, accent), (on || hover ? 2.2f : 1.4f) * k) { LineJoin = LineJoin.Round })
                 g.DrawPath(pen, path);
             if (s.Label != null)
             {
@@ -415,11 +443,10 @@ sealed class DeviceView : Control
         for (int i = 0; i < Spots.Count; i++)
         {
             var s = Spots[i];
-            bool hover = i == _hover, on = s.Selected || s.Lit;
-            var fill = s.Lit ? Color.White : accent;
-            var line = s.Lit ? Color.White : on || hover ? Matrix.Mix(accent, Color.White, .45f) : accent;
+            bool hover = i == _hover, on = s.Selected;
+            var line = on || hover ? Matrix.Mix(accent, Color.White, .45f) : accent;
             if (s.Part >= 0 && s.Part < style.Length)
-                style[s.Part] = (fill.ToArgb(), s.Lit ? 170 : s.Selected ? 70 + (int)(60 * pulse) : hover ? 60 : 0, line.ToArgb(), on || hover ? 2 : 1);
+                style[s.Part] = (accent.ToArgb(), on ? 70 + (int)(60 * pulse) : hover ? 60 : 0, line.ToArgb(), on || hover ? 2 : 1);
         }
 
         var pixels = (int[])_picture.Color.Clone();

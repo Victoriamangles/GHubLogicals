@@ -11,17 +11,17 @@ sealed partial class MainForm
     Txt _mouseStatus, _mouseInfo, _dpiActive, _shiftWhere;
     DeviceView _mouseView;
     AssignPanel _mousePanel;
-    readonly bool[] _buttonDown = new bool[Mouse.ButtonCount];
     int _selected = 4;
     bool _layer;
     Toggle _mouseControl, _anyMouse, _shiftLayer;
     UniversalMouse _universal;
     string _spotKey;
+    bool _fromSide;              // Maus von der Seite statt von oben
+    NeonButton _turn;
 
     void InitMouse()
     {
         _engine = new MouseEngine(_s, _m);
-        _engine.Pressed += (i, down) => Post(() => { _buttonDown[i] = down; PaintRow(i); });
         _engine.Info += text => Post(() => { _tray.ShowBalloonTip(1000, Program.Name, text, ToolTipIcon.None); ShowDpi(); });
         _universal = new UniversalMouse(i => _s.UniversalButtons[i].Type is not (BindTypes.None or BindTypes.Default), (i, down) => _engine.Universal(i, down));
         if (!Offscreen) _universal.Active = _s.UniversalMouse;
@@ -101,6 +101,16 @@ sealed partial class MainForm
         M(453,48, 472,47, 458,177, 428,172, 442,67),
         M(422,200, 456,183, 438,355, 407,317, 405,293),
     };
+    // Lage derselben Umrisse auf dem Foto der ganzen Maus von oben (mouse_top, ohne die Ausschnitte links)
+    static PointF OnTop(PointF p) => new((p.X * 804 - 346) / 458, p.Y * 660 / 661.4f);
+    // Seitenfoto (1000 × 418): die drei Daumentasten. Gibt es das Foto, stehen sie nur dort.
+    static PointF[] MSide(params float[] xy) => Spot.Smooth(.008f, Spot.Px(1000, 418, xy));
+    static readonly Dictionary<int, PointF[]> SideShapes = new()
+    {
+        [3] = MSide(560,160, 640,148, 709,133, 711,138, 697,182, 690,186, 565,207, 563,190),
+        [5] = MSide(406,182, 416,188, 480,175, 545,164, 549,168, 550,209, 500,219, 400,237, 382,242),
+        [8] = MSide(312,270, 350,262, 409,255, 418,262, 468,322, 467,331, 425,341, 378,346, 370,341),
+    };
     // „Jede Maus“: Mitte, Daumen hinten, Daumen vorn, Rad links, Rad rechts
     static readonly (string Name, int Part)[] AnySpots =
         { ("Mittlere Taste", 2), ("Daumen hinten", 3), ("Daumen vorn", 5), ("Rad nach links", 6), ("Rad nach rechts", 7) };
@@ -114,15 +124,20 @@ sealed partial class MainForm
         if (_mouseView == null) return;
         bool g502 = !Any && (!_m.IsOpen || _m.IsG502X);
         int count = Any ? AnySpots.Length : g502 ? G502Names.Length : _m.Count;
-        var key = $"{Any}|{g502}|{count}";
+        bool turns = (g502 || Any) && Pictures.Has("mouse_top") && Pictures.Has("mouse_side");
+        if (!turns) _fromSide = false;
+        var key = $"{Any}|{g502}|{count}|{turns}|{_fromSide}";
         if (key == _spotKey) return;
         _spotKey = key;
         _mouseView.Spots.Clear();
-        _mouseView.Show(g502 || Any ? "mouse" : "mouse_top", () => g502 || Any ? Model3D.Mouse() : Model3D.OtherMouse(count));
+        _turn.Visible = turns;
+        _turn.Text = _fromSide ? "Von oben zeigen" : "Maus wenden: Seite";
+        _turn.Invalidate();
+        _mouseView.Show(_fromSide ? "mouse_side" : (g502 || Any) && !turns ? "mouse" : "mouse_top", () => g502 || Any ? Model3D.Mouse() : Model3D.OtherMouse(count));
         for (int i = 0; i < count; i++)
         {
-            if (Any) _mouseView.Spots.Add(new Spot { Key = AnySpots[i].Name, Part = AnySpots[i].Part, Poly = G502Shapes[AnySpots[i].Part] });
-            else if (g502) _mouseView.Spots.Add(new Spot { Key = G502Names[i], Part = i, Poly = G502Shapes[i] });
+            if (Any) _mouseView.Spots.Add(new Spot { Key = AnySpots[i].Name, Part = AnySpots[i].Part, Polys = Shape(AnySpots[i].Part) });
+            else if (g502) _mouseView.Spots.Add(new Spot { Key = G502Names[i], Part = i, Polys = Shape(i) });
             else
             {
                 // Unbekanntes Modell: die Lage der Tasten ist nicht bekannt, deshalb beschriftete Felder neben der Maus
@@ -135,13 +150,30 @@ sealed partial class MainForm
             }
         }
         if (_selected >= count) _selected = count > 1 ? 1 : 0;
+        // die gewählte Taste muss in dieser Ansicht zu sehen sein
+        if (_mouseView.Spots[_selected].Polys.Length == 0) _selected = _mouseView.Spots.FindIndex(s => s.Polys.Length > 0);
         ShowBinding();
+
+        PointF[][] Shape(int part) => _fromSide
+            ? SideShapes.TryGetValue(part, out var side) ? new[] { side } : Array.Empty<PointF[]>()
+            : !turns ? new[] { G502Shapes[part] }
+            : SideShapes.ContainsKey(part) ? Array.Empty<PointF[]>() : new[] { Array.ConvertAll(G502Shapes[part], OnTop) };
+    }
+
+    /// <summary>Maus wenden: von oben oder von der Seite mit den Daumentasten.</summary>
+    public void TurnMouse()
+    {
+        _fromSide = !_fromSide;
+        SetSpots();
     }
 
     void BuildMouseKeys(Surface p)
     {
         _mouseView = new DeviceView("mouse", Model3D.Mouse) { Bounds = new Rectangle(14, 62, 862, 378) };
         _mouseView.SpotClicked += i => { _selected = i; ShowBinding(); };
+        _mouseView.Turned += TurnMouse;
+        _turn = Flat("", new Rectangle(270, 22, 180, 32));
+        _turn.Click += (_, _) => TurnMouse();
         _mousePanel = new AssignPanel { Bounds = new Rectangle(14, 446, 862, 262) };
         _mousePanel.Changed += SaveBindings;
         var shift = _shiftLayer = Check("G-Shift-Ebene", 480, 27, false);
@@ -159,7 +191,7 @@ sealed partial class MainForm
             SetSpots();
         };
         shift.Visible = !Any;
-        p.Controls.AddRange(new Control[] { shift, _anyMouse, _mouseView, _mousePanel });
+        p.Controls.AddRange(new Control[] { shift, _anyMouse, _turn, _mouseView, _mousePanel });
         SetSpots();
         ShowBinding();
         _refresh.Add(ShowBinding);
@@ -193,7 +225,6 @@ sealed partial class MainForm
         var s = _mouseView.Spots[i];
         s.Text = i == 0 && !Any ? "Linksklick (fest)" : Layer[i].ToString();
         s.Selected = i == _selected;
-        s.Lit = !Any && _buttonDown[i];
         _mouseView.Redraw();
     }
 

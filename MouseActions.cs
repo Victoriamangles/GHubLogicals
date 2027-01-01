@@ -120,7 +120,6 @@ sealed class MouseEngine
     readonly Binding[] _active = new Binding[WheelBase + Settings.WheelInputs];
     readonly Dictionary<int, CancellationTokenSource> _running = new();
     bool _shift;
-    public event Action<int, bool> Pressed;
     public event Action<string> Info;
     public Action<string> Function;
 
@@ -152,7 +151,6 @@ sealed class MouseEngine
     void Handle(int i, bool down)
     {
         bool mouse = i < Mouse.ButtonCount;
-        if (mouse) Pressed?.Invoke(i, down);
         if (i == 0) return;
         if (down)
         {

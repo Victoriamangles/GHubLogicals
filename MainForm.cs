@@ -354,11 +354,7 @@ sealed partial class MainForm : Form
         }
         view.SpotClicked += i => { key = i; Show(); };
         panel.Changed += () => { _engine.StopAll(true); _s.Save(); Show(); };
-        _h.GKey += (i, down) =>
-        {
-            _engine.HeadsetKey(i, down);
-            Post(() => { view.Spots[i].Lit = down; view.Redraw(); });
-        };
+        _h.GKey += (i, down) => _engine.HeadsetKey(i, down);
         _refresh.Add(Show);
         Show();
     }
